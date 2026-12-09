@@ -1,0 +1,5 @@
+# Repositories where the workflow plugin acts. One owner/name per line.
+84codes/account-console
+84codes/customer-console
+84codes/machines
+84codes/ssh-monitor

@@ -1,0 +1,13 @@
+{
+  "name": "workflow",
+  "version": "0.1.0",
+  "description": "The 84codes pull request workflow: org rules at session start, a clean-context review before a pull request goes ready, and a gate that blocks ready without that review.",
+  "author": {
+    "name": "84codes",
+    "url": "https://github.com/84codes"
+  },
+  "homepage": "https://github.com/84codes/claude-plugins/tree/main/plugins/workflow",
+  "repository": "https://github.com/84codes/claude-plugins",
+  "license": "MIT",
+  "keywords": ["github", "pull-request", "review", "workflow", "hook"]
+}

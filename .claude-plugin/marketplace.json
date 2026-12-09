@@ -20,6 +20,14 @@
       "version": "0.4.0",
       "category": "github",
       "keywords": ["github", "pull-request", "template", "hook"]
+    },
+    {
+      "name": "workflow",
+      "source": "./plugins/workflow",
+      "description": "The 84codes pull request workflow: org rules, a clean-context review before ready, and a gate that blocks ready without it.",
+      "version": "0.1.0",
+      "category": "github",
+      "keywords": ["github", "pull-request", "review", "workflow", "hook"]
     }
   ]
 }
