@@ -26,6 +26,10 @@ Claude reads the block message, rewrites the body, and tries again. The hook ign
 
 If the template lookup fails for a reason other than "not found", the hook blocks the call and shows the `gh` error.
 
+## PR description rules
+
+At session start, on resume, and after compaction, a SessionStart hook adds the rules in [`pr-descriptions.md`](pr-descriptions.md) to the context. The rules tell Claude to fit the description to the size of the diff and to not retell the code. When Claude updates a description, the rules tell it to rewrite the description to the final change. The template check above makes sure every section is there. These rules are about what goes in each section. To change the rules, edit `pr-descriptions.md`.
+
 ## Requirements
 
 - `python3` 3.9 or later (standard library only)

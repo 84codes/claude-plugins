@@ -416,5 +416,21 @@ class Script(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
 
 
+class SessionStartRules(unittest.TestCase):
+    def test_rules_are_printed_at_start_and_after_compaction(self):
+        root = HERE.parent
+        config = json.loads((root / "hooks" / "hooks.json").read_text())
+        entry = config["hooks"]["SessionStart"][0]
+        self.assertEqual(
+            set(entry["matcher"].split("|")), {"startup", "resume", "clear", "compact"}
+        )
+        command = entry["hooks"][0]["command"]
+        env = {**os.environ, "CLAUDE_PLUGIN_ROOT": str(root)}
+        proc = subprocess.run(
+            ["sh", "-c", command], env=env, capture_output=True, text=True, check=True
+        )
+        self.assertEqual(proc.stdout, (root / "pr-descriptions.md").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()
