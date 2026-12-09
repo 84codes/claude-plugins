@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""PreToolUse hook: block pull request bodies that skip the repository's PR template.
+
+Exit 0 lets the tool call run. Exit 2 blocks it, and Claude reads stderr.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+from typing import Callable, Optional
+
+OWNERS = {"84codes"}
+ORG_TEMPLATE_REPO = ".github"
+TEMPLATE_DIRS = (".github", "", "docs")
+TEMPLATE_NAME = "pull_request_template.md"
+GUIDANCE_PREFIX_MIN = 20
+GUIDANCE_PREFIX_MAX = 40
+
+Fetch = Callable[[str, str, str], Optional[str]]
+
+
+class TemplateLookupError(Exception):
+    """The template lookup failed for a reason other than "not found"."""
+
+
+def gh_api(path: str, raw: bool = False) -> str | None:
+    cmd = ["gh", "api", path]
+    if raw:
+        cmd += ["-H", "Accept: application/vnd.github.raw"]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+    if proc.returncode == 0:
+        return proc.stdout
+    if "404" in proc.stderr or "Not Found" in proc.stdout + proc.stderr:
+        return None
+    raise TemplateLookupError(
+        f"`gh api {path}` failed: {proc.stderr.strip() or proc.stdout.strip()}"
+    )
+
+
+def fetch_template(owner: str, repo: str, directory: str) -> str | None:
+    """Return the template in one directory of a repository, matched without case."""
+    listing = gh_api(f"repos/{owner}/{repo}/contents/{directory}".rstrip("/"))
+    if listing is None:
+        return None
+    entries = json.loads(listing)
+    if not isinstance(entries, list):
+        return None
+    for entry in entries:
+        if entry.get("type") == "file" and entry.get("name", "").lower() == TEMPLATE_NAME:
+            return gh_api(f"repos/{owner}/{repo}/contents/{entry['path']}", raw=True)
+    return None
+
+
+def find_template(owner: str, repo: str, fetch: Fetch) -> str | None:
+    """Same order as GitHub: the repository's own template, else the org default."""
+    for directory in TEMPLATE_DIRS:
+        text = fetch(owner, repo, directory)
+        if text is not None:
+            return text
+    if repo == ORG_TEMPLATE_REPO:
+        return None
+    for directory in TEMPLATE_DIRS:
+        text = fetch(owner, ORG_TEMPLATE_REPO, directory)
+        if text is not None:
+            return text
+    return None
+
+
+def strip_comments(text: str) -> str:
+    return re.sub(r"<!--.*?-->", "", text, flags=re.S)
+
+
+def normalize(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def guidance_prefix(line: str) -> str | None:
+    """Leading text of a guidance line, cut before quotes that shell escaping can change."""
+    prefix = normalize(re.split(r"['\"`\\$]", line)[0])[:GUIDANCE_PREFIX_MAX]
+    return prefix if len(prefix) >= GUIDANCE_PREFIX_MIN else None
+
+
+def template_rules(template: str) -> tuple[list[str], list[str]]:
+    """Return (headings that must appear, guidance text that must not appear)."""
+    headings, leftovers = [], []
+    for line in strip_comments(template).splitlines():
+        line = line.strip()
+        heading = re.match(r"^#{1,6}\s+(.+)$", line)
+        if heading:
+            headings.append(normalize(heading.group(1)))
+        elif re.match(r"^_.+_$", line) and (prefix := guidance_prefix(line[1:])):
+            leftovers.append(prefix)
+    for comment in re.findall(r"<!--(.*?)-->", template, flags=re.S):
+        first = next((s.strip() for s in comment.splitlines() if s.strip()), "")
+        if prefix := guidance_prefix(first):
+            leftovers.append(prefix)
+    return headings, leftovers
+
+
+def problems(body: str, template: str) -> list[str]:
+    text = normalize(body)
+    headings, leftovers = template_rules(template)
+    found = [f"missing heading: {h}" for h in headings if h not in text]
+    found += [f"template text left in: {g}..." for g in leftovers if g in text]
+    return found
+
+
+def tokens(command: str) -> list[str]:
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        return list(lexer)
+    except ValueError:
+        return command.split()
+
+
+def segments(command: str) -> list[list[str]]:
+    out, current = [], []
+    for tok in tokens(command):
+        if tok and set(tok) <= set(";&|"):
+            out.append(current)
+            current = []
+        else:
+            current.append(tok)
+    out.append(current)
+    return [s for s in out if s]
+
+
+def flag_value(args: list[str], names: tuple[str, ...]) -> str | None:
+    for i, arg in enumerate(args):
+        for name in names:
+            if arg == name and i + 1 < len(args):
+                return args[i + 1]
+            if name.startswith("--") and arg.startswith(name + "="):
+                return arg[len(name) + 1 :]
+    return None
+
+
+def parse_slug(slug: str | None) -> tuple[str, str] | None:
+    if not slug:
+        return None
+    parts = slug.rstrip("/").removesuffix(".git").split("/")
+    return (parts[-2], parts[-1]) if len(parts) >= 2 else None
+
+
+def remote_repo(directory: str) -> tuple[str, str] | None:
+    """Resolve the repository the way gh does: upstream, then github, then origin."""
+    for remote in ("upstream", "github", "origin"):
+        proc = subprocess.run(
+            ["git", "-C", directory, "remote", "get-url", remote],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode == 0:
+            url = re.sub(r"^.*github\.com[:/]", "", proc.stdout.strip())
+            return parse_slug(url)
+    return None
+
+
+def read_file(path: str, cwd: str) -> str:
+    full = Path(cwd, path).expanduser()
+    return full.read_text() if full.is_file() else ""
+
+
+class Call:
+    """One pull request write found in a tool call."""
+
+    def __init__(self, body: str, repo: tuple[str, str] | None):
+        self.body = body
+        self.repo = repo
+
+
+def gh_pr_call(seg: list[str], command: str, cwd: str) -> Call | None:
+    args = seg[3:]
+    if seg[2] == "create" and "--web" in args:
+        return None
+    body_file = flag_value(args, ("--body-file", "-F"))
+    has_body = body_file is not None or flag_value(args, ("--body", "-b")) is not None
+    if seg[2] == "edit" and not has_body:
+        return None
+    extra = read_file(body_file, cwd) if body_file and body_file != "-" else ""
+    repo = parse_slug(flag_value(args, ("--repo", "-R")) or os.environ.get("GH_REPO"))
+    return Call(command + "\n" + extra, repo)
+
+
+def gh_api_call(seg: list[str], command: str, cwd: str) -> Call | None:
+    path = next((a for a in seg[2:] if re.match(r"^/?repos/[^/]+/[^/]+/pulls(/\d+)?$", a)), None)
+    if path is None:
+        return None
+    fields = [a for a in seg if re.match(r"^body=", a)]
+    input_file = flag_value(seg, ("--input",))
+    if not fields and input_file is None:
+        return None
+    extra = ""
+    for field in fields:
+        if field.startswith("body=@"):
+            extra += read_file(field[len("body=@") :], cwd)
+    if input_file and input_file != "-":
+        extra += read_file(input_file, cwd)
+    slug = parse_slug(path.lstrip("/").split("/pulls")[0])
+    # gh fills {owner} and {repo} from the git remote, so resolve them the same way.
+    return Call(command + "\n" + extra, None if slug and "{" in slug[0] else slug)
+
+
+def bash_calls(command: str, cwd: str) -> list[Call]:
+    calls, directory = [], cwd
+    for seg in segments(command):
+        if seg[0] == "cd" and len(seg) > 1:
+            directory = str(Path(directory) / Path(seg[1]).expanduser())
+            continue
+        call = None
+        if seg[:2] == ["gh", "pr"] and len(seg) > 2 and seg[2] in ("create", "edit"):
+            call = gh_pr_call(seg, command, directory)
+        elif seg[:2] == ["gh", "api"]:
+            call = gh_api_call(seg, command, directory)
+        if call is not None:
+            call.repo = call.repo or remote_repo(directory)
+            calls.append(call)
+    return calls
+
+
+def mcp_call(tool_input: dict) -> Call | None:
+    body = tool_input.get("body")
+    if body is None:
+        return None
+    owner, repo = tool_input.get("owner"), tool_input.get("repo")
+    slug = (owner, repo) if owner and repo else parse_slug(tool_input.get("repo"))
+    return Call(str(body), slug)
+
+
+def find_calls(payload: dict) -> list[Call]:
+    tool, tool_input = payload.get("tool_name", ""), payload.get("tool_input") or {}
+    cwd = payload.get("cwd") or os.getcwd()
+    if tool == "Bash":
+        return bash_calls(tool_input.get("command", ""), cwd)
+    if re.search(r"(create|update)_pull_request$", tool):
+        call = mcp_call(tool_input)
+        return [call] if call else []
+    return []
+
+
+def evaluate(payload: dict, fetch: Fetch = fetch_template) -> list[str]:
+    """Return the reasons to block the tool call, or an empty list to let it run."""
+    reasons = []
+    for call in find_calls(payload):
+        if call.repo is None or call.repo[0].lower() not in OWNERS:
+            continue
+        owner, repo = call.repo[0].lower(), call.repo[1].lower()
+        template = find_template(owner, repo, fetch)
+        if template is None:
+            continue
+        found = problems(call.body, template)
+        if found:
+            reasons.append(f"{owner}/{repo}: " + "; ".join(found))
+    return reasons
+
+
+def main() -> int:
+    payload = json.load(sys.stdin)
+    try:
+        reasons = evaluate(payload)
+    except (TemplateLookupError, OSError, subprocess.SubprocessError, ValueError) as err:
+        print(f"PR template check could not run: {err}", file=sys.stderr)
+        return 2
+    if not reasons:
+        return 0
+    print(
+        "Blocked: the pull request body does not follow the repository's PR template.\n"
+        + "\n".join(reasons)
+        + "\nUse the repository's pull_request_template.md, or the org default in "
+        "84codes/.github when the repository has none. Keep every heading, replace the "
+        "italic guidance and the HTML comment with your answers, and try again.",
+        file=sys.stderr,
+    )
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
