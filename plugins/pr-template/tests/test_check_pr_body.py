@@ -95,6 +95,7 @@ class GhPrCreate(unittest.TestCase):
             for cmd in (
                 f"F={tmp}/body.md; gh pr create -R 84codes/api -t t --body-file $F",
                 f'F={tmp}/body.md && gh pr create -R 84codes/api --body-file "${{F}}"',
+                f"export F={tmp}/body.md; gh pr create -R 84codes/api --body-file $F",
             ):
                 self.assertEqual(hook.evaluate(bash(cmd), ORG_ONLY), [], cmd)
 

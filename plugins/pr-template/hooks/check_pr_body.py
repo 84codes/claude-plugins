@@ -325,6 +325,8 @@ def bash_calls(command: str, cwd: str) -> list[Call]:
     calls, directory, variables = [], cwd, {}
     for seg in segments(command):
         env = {}
+        if seg[0] == "export":
+            seg = seg[1:]
         while seg and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", seg[0]):
             name, _, value = seg.pop(0).partition("=")
             env[name] = expand(value, variables)
