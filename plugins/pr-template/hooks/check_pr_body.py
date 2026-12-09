@@ -18,8 +18,10 @@ import urllib.request
 from pathlib import Path
 from typing import Callable, Optional
 
-OWNERS = {"84codes"}
+# The orgs in the 84codes GitHub enterprise, in lower case.
+OWNERS = {"84codes", "84ops", "cloudamqp", "cloudkarafka", "cloudmqtt", "elephantsql", "lavinmq"}
 ORG_TEMPLATE_REPO = ".github"
+ENTERPRISE_DEFAULT_OWNER = "84codes"
 TEMPLATE_DIRS = (".github", "", "docs")
 TEMPLATE_NAME = "pull_request_template.md"
 RAW_URL = "https://raw.githubusercontent.com/{owner}/{repo}/HEAD/{path}"
@@ -71,6 +73,7 @@ def fetch_raw(owner: str, repo: str, directory: str) -> str | None:
             with urllib.request.urlopen(url, timeout=timeout) as response:
                 return response.read().decode()
         except urllib.error.HTTPError as err:
+            err.close()
             if err.code != 404:
                 raise
     return None
@@ -117,7 +120,7 @@ def local_template(owner: str, repo: str, cwd: str) -> tuple[bool, str | None]:
 
 
 def find_template(owner: str, repo: str, cwd: str, fetch: Fetch) -> str | None:
-    """Same order as GitHub: the repository's own template, else the org default."""
+    """The repository's own template, else the org default, else the enterprise default."""
     checkout, text = local_template(owner, repo, cwd)
     if text is not None:
         return text
@@ -127,10 +130,11 @@ def find_template(owner: str, repo: str, cwd: str, fetch: Fetch) -> str | None:
             return text
     if repo == ORG_TEMPLATE_REPO:
         return None
-    for directory in TEMPLATE_DIRS:
-        text = fetch(owner, ORG_TEMPLATE_REPO, directory)
-        if text is not None:
-            return text
+    for default_owner in dict.fromkeys((owner, ENTERPRISE_DEFAULT_OWNER)):
+        for directory in TEMPLATE_DIRS:
+            text = fetch(default_owner, ORG_TEMPLATE_REPO, directory)
+            if text is not None:
+                return text
     return None
 
 
@@ -381,9 +385,9 @@ def main() -> int:
     print(
         "Blocked: the pull request body does not follow the repository's PR template.\n"
         + "\n".join(reasons)
-        + "\nUse the repository's pull_request_template.md, or the org default in "
-        "84codes/.github when the repository has none. Keep every heading, replace the "
-        "italic guidance and the HTML comment with your answers, and try again.",
+        + "\nUse the repository's pull_request_template.md, else the default in the org's "
+        ".github repository, else the one in 84codes/.github. Keep every heading, replace "
+        "the italic guidance and the HTML comment with your answers, and try again.",
         file=sys.stderr,
     )
     return 2

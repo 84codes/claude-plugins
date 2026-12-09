@@ -25,7 +25,7 @@ If the plugin's commands don't show up in the `/` menu, run `/reload-plugins`.
 | Plugin | Description |
 | --- | --- |
 | [gem](plugins/gem) | Ruby gem helpers. Includes `/gem:bump` for changelog-rich dependency bumps. |
-| [pr-template](plugins/pr-template) | Blocks pull requests in 84codes repositories whose body does not follow the PR template. |
+| [pr-template](plugins/pr-template) | Blocks pull requests in 84codes enterprise repositories whose body does not follow the PR template. |
 
 ## Developing plugins
 
