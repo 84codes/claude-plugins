@@ -123,6 +123,10 @@ class GhPrCreate(unittest.TestCase):
         cmd = "gh pr edit 12 \\\n  -R 84codes/api --body-file - <<'EOF'\nit's short\nEOF"
         self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
 
+    def test_exported_gh_repo_is_used(self):
+        cmd = "export GH_REPO=cloudamqp/api; gh pr create --title t --body x"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
     def test_env_prefix_is_skipped_and_gh_repo_used(self):
         cmd = "GH_REPO=84codes/api gh pr create --title t --body x"
         self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))

@@ -322,16 +322,19 @@ def expand(token: str, variables: dict) -> str:
 
 
 def bash_calls(command: str, cwd: str) -> list[Call]:
-    calls, directory, variables = [], cwd, {}
+    calls, directory, variables, exported = [], cwd, {}, {}
     for seg in segments(command):
         env = {}
-        if seg[0] == "export":
+        exporting = seg[0] == "export"
+        if exporting:
             seg = seg[1:]
         while seg and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", seg[0]):
             name, _, value = seg.pop(0).partition("=")
             env[name] = expand(value, variables)
         if not seg:
             variables.update(env)
+            if exporting:
+                exported.update(env)
             continue
         seg = [expand(tok, {**variables, **env}) for tok in seg]
         if seg[0] == "cd" and len(seg) > 1:
@@ -339,9 +342,9 @@ def bash_calls(command: str, cwd: str) -> list[Call]:
             continue
         call = None
         if seg[:2] == ["gh", "pr"] and len(seg) > 2 and seg[2] in ("create", "edit"):
-            call = gh_pr_call(seg, command, directory, env)
+            call = gh_pr_call(seg, command, directory, {**exported, **env})
         elif seg[:2] == ["gh", "api"]:
-            call = gh_api_call(seg, command, directory, env)
+            call = gh_api_call(seg, command, directory, {**exported, **env})
         if call is not None:
             call.repo = call.repo or remote_repo(directory)
             call.cwd = directory
