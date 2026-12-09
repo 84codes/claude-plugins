@@ -94,7 +94,7 @@ def template_rules(template: str) -> tuple[list[str], list[str]]:
         heading = re.match(r"^#{1,6}\s+(.+)$", line)
         if heading:
             headings.append(normalize(heading.group(1)))
-        elif re.match(r"^_.+_$", line) and (prefix := guidance_prefix(line[1:])):
+        elif re.match(r"^(_[^_].*_|\*[^*].*\*)$", line) and (prefix := guidance_prefix(line[1:])):
             leftovers.append(prefix)
     for comment in re.findall(r"<!--(.*?)-->", template, flags=re.S):
         first = next((s.strip() for s in comment.splitlines() if s.strip()), "")
@@ -106,7 +106,9 @@ def template_rules(template: str) -> tuple[list[str], list[str]]:
 def problems(body: str, template: str) -> list[str]:
     text = normalize(body)
     headings, leftovers = template_rules(template)
-    found = [f"missing heading: {h}" for h in headings if h not in text]
+    found = [
+        f"missing heading: {h}" for h in headings if not re.search(r"#{1,6} " + re.escape(h), text)
+    ]
     found += [f"template text left in: {g}..." for g in leftovers if g in text]
     return found
 
@@ -202,13 +204,25 @@ def gh_pr_call(seg: list[str], command: str, cwd: str, env: dict) -> Call | None
     return Call(command + "\n" + extra, repo)
 
 
-def gh_api_call(seg: list[str], command: str, cwd: str) -> Call | None:
+def has_body_key(path: str, cwd: str) -> bool:
+    """False only for a JSON object without "body", such as a title-only update."""
+    if path == "-":
+        return True
+    try:
+        data = json.loads(read_file(path, cwd) or "{}")
+    except ValueError:
+        return True
+    return not isinstance(data, dict) or "body" in data
+
+
+def gh_api_call(seg: list[str], command: str, cwd: str, env: dict) -> Call | None:
     path = next((a for a in seg[2:] if re.match(r"^/?repos/[^/]+/[^/]+/pulls(/\d+)?$", a)), None)
     if path is None:
         return None
-    fields = [a for a in seg if re.match(r"^body=", a)]
+    fields = [re.sub(r"^--(raw-)?field=", "", a) for a in seg]
+    fields = [f for f in fields if f.startswith("body=")]
     input_file = flag_value(seg, ("--input",))
-    if not fields and input_file is None:
+    if not fields and (input_file is None or not has_body_key(input_file, cwd)):
         return None
     extra = ""
     for field in fields:
@@ -217,8 +231,10 @@ def gh_api_call(seg: list[str], command: str, cwd: str) -> Call | None:
     if input_file and input_file != "-":
         extra += read_file(input_file, cwd)
     slug = parse_slug(path.lstrip("/").split("/pulls")[0])
-    # gh fills {owner} and {repo} from the git remote, so resolve them the same way.
-    return Call(command + "\n" + extra, None if slug and "{" in slug[0] else slug)
+    if slug and "{" in slug[0]:
+        # gh fills {owner} and {repo} from GH_REPO or the git remote, so resolve them the same way.
+        slug = parse_slug(env.get("GH_REPO") or os.environ.get("GH_REPO"))
+    return Call(command + "\n" + extra, slug)
 
 
 def bash_calls(command: str, cwd: str) -> list[Call]:
@@ -237,7 +253,7 @@ def bash_calls(command: str, cwd: str) -> list[Call]:
         if seg[:2] == ["gh", "pr"] and len(seg) > 2 and seg[2] in ("create", "edit"):
             call = gh_pr_call(seg, command, directory, env)
         elif seg[:2] == ["gh", "api"]:
-            call = gh_api_call(seg, command, directory)
+            call = gh_api_call(seg, command, directory, env)
         if call is not None:
             call.repo = call.repo or remote_repo(directory)
             calls.append(call)

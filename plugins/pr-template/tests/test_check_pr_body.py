@@ -123,6 +123,19 @@ class GhPrCreate(unittest.TestCase):
             with unittest.mock.patch.dict(os.environ, {"HOME": home}):
                 self.assertEqual(hook.evaluate(bash(cmd, cwd="/"), ORG_ONLY), [])
 
+    def test_heading_text_without_heading_syntax_is_blocked(self):
+        body = GOOD_BODY.replace(
+            "### WHY are these changes introduced?", "WHY are these changes introduced?"
+        )
+        reasons = hook.evaluate(bash(heredoc_create(body)), ORG_ONLY)
+        self.assertIn("missing heading: WHY are these changes introduced?", reasons[0])
+
+    def test_asterisk_guidance_is_blocked(self):
+        template = "## Summary\n\n*Describe the change and the reason for it.*\n"
+        fetch = fetcher({("84codes", "api", ".github"): template})
+        body = "## Summary\n*Describe the change and the reason for it.*"
+        self.assertTrue(hook.evaluate(bash(heredoc_create(body)), fetch))
+
 
 class Scope(unittest.TestCase):
     def test_other_owner_is_ignored(self):
@@ -199,6 +212,23 @@ class GhPrEditAndApi(unittest.TestCase):
             url = "https://github.com/84codes/api.git"
             subprocess.run(["git", "-C", tmp, "remote", "add", "origin", url], check=True)
             cmd = "gh api repos/{owner}/{repo}/pulls -f title=t -f body='short'"
+            self.assertTrue(hook.evaluate(bash(cmd, cwd=tmp), ORG_ONLY))
+
+    def test_api_long_field_form_is_checked(self):
+        cmd = "gh api repos/84codes/api/pulls -f title=t --field=body=short"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_api_placeholders_use_gh_repo_prefix(self):
+        cmd = "GH_REPO=84codes/api gh api repos/{owner}/{repo}/pulls -f body=short"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_api_input_without_body_is_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "title.json").write_text('{"title": "New title"}')
+            cmd = "gh api -X PATCH repos/84codes/api/pulls/12 --input title.json"
+            self.assertEqual(hook.evaluate(bash(cmd, cwd=tmp), ORG_ONLY), [])
+            Path(tmp, "body.json").write_text('{"body": "short"}')
+            cmd = "gh api -X PATCH repos/84codes/api/pulls/12 --input body.json"
             self.assertTrue(hook.evaluate(bash(cmd, cwd=tmp), ORG_ONLY))
 
     def test_api_comment_is_ignored(self):
