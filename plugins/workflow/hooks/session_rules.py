@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SessionStart hook: in a listed repo, print the org rules and the rules for its languages.
+"""SessionStart hook: in an 84codes repo, print the org rules and the rules for its languages.
 
 Claude Code adds what this prints to the session context.
 """
@@ -27,7 +27,7 @@ def repo_root(cwd: str) -> Path | None:
 
 def rules_for(cwd: str) -> str:
     root = repo_root(cwd)
-    if root is None or not common.is_listed(common.remote_repo(str(root))):
+    if root is None or not common.in_scope(common.remote_repo(str(root))):
         return ""
     names = ["org"] + [lang for marker, lang in LANGUAGES.items() if (root / marker).is_file()]
     return "\n\n".join((RULES_DIR / f"{name}.md").read_text().strip() for name in names)

@@ -1,5 +1,5 @@
 {
-  "description": "The 84codes workflow, in the repositories listed in repos.txt only. At session start, adds the org rules and the rules for the repository's languages. Before a Bash call, blocks gh pr create without --draft, and blocks gh pr ready until the head commit has a successful claude-review/local status. After a draft pull request opens, tells Claude to run the workflow:review skill.",
+  "description": "The 84codes workflow, in repositories of the 84codes GitHub enterprise orgs only. At session start, adds the org rules and the rules for the repository's languages. Before a Bash call, warns Claude when gh pr create has no --draft, or when gh pr ready runs on a head commit without a successful claude-review/local status. It never blocks the call. After a draft pull request opens, tells Claude to run the workflow:review skill.",
   "hooks": {
     "SessionStart": [
       {
@@ -20,7 +20,7 @@
           {
             "type": "command",
             "if": "Bash(gh *)",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/ready_gate.py\"",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/ready_check.py\"",
             "timeout": 60
           }
         ]

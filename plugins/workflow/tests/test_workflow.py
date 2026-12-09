@@ -14,11 +14,11 @@ sys.path.insert(0, str(ROOT / "skills" / "review"))
 import common  # noqa: E402
 import mark_reviewed  # noqa: E402
 import pr_flow  # noqa: E402
-import ready_gate  # noqa: E402
+import ready_check  # noqa: E402
 import session_rules  # noqa: E402
 
-LISTED = "git@github.com:84codes/machines.git"
-UNLISTED = "https://github.com/84codes/other.git"
+ORG_REPO = "git@github.com:84codes/machines.git"
+OUTSIDE = "https://github.com/someone/other.git"
 REAL_RUN = common.run
 
 
@@ -67,7 +67,7 @@ class FakeGh:
 
 
 class RepoTest(unittest.TestCase):
-    def repo(self, remote=LISTED, files=()):
+    def repo(self, remote=ORG_REPO, files=()):
         tmp, path = make_repo(remote, files)
         self.addCleanup(tmp.cleanup)
         return path
@@ -85,11 +85,10 @@ class TestCommon(unittest.TestCase):
         segs = common.segments("cd sub && FOO=1 gh pr ready; ls", "/base")
         self.assertEqual(segs, [(["gh", "pr", "ready"], "/base/sub"), (["ls"], "/base/sub")])
 
-    def test_listed_repos_ignores_comments_and_case(self):
-        with tempfile.NamedTemporaryFile("w", suffix=".txt") as f:
-            f.write("# comment\n84Codes/Machines  # pilot\n\n")
-            f.flush()
-            self.assertEqual(common.listed_repos(Path(f.name)), {("84codes", "machines")})
+    def test_in_scope_covers_the_enterprise_orgs_only(self):
+        self.assertTrue(common.in_scope(("cloudamqp", "anything")))
+        self.assertFalse(common.in_scope(("someone", "machines")))
+        self.assertFalse(common.in_scope(None))
 
     def test_remote_with_ssh_host_alias(self):
         tmp, path = make_repo("git@github-work:84codes/Machines.git")
@@ -102,82 +101,96 @@ class TestCommon(unittest.TestCase):
         self.assertIsNone(common.pr_url("no url here"))
 
 
-class TestReadyGate(RepoTest):
-    def test_unlisted_repo_is_not_gated(self):
+class TestReadyCheck(RepoTest):
+    def test_repo_outside_the_orgs_is_not_checked(self):
         fake = self.fake_gh(state="missing")
-        payload = bash("gh pr ready", self.repo(UNLISTED))
-        self.assertEqual(ready_gate.evaluate(payload), [])
+        payload = bash("gh pr ready", self.repo(OUTSIDE))
+        self.assertEqual(ready_check.evaluate(payload), [])
         self.assertEqual(fake.calls, [])
 
-    def test_create_without_draft_is_blocked(self):
-        reasons = ready_gate.evaluate(bash("gh pr create --fill", self.repo()))
+    def test_create_without_draft_warns(self):
+        reasons = ready_check.evaluate(bash("gh pr create --fill", self.repo()))
         self.assertIn("--draft", reasons[0])
 
     def test_draft_create_passes(self):
         for flag in ("--draft", "-d"):
-            self.assertEqual(ready_gate.evaluate(bash(f"gh pr create {flag}", self.repo())), [])
+            self.assertEqual(ready_check.evaluate(bash(f"gh pr create {flag}", self.repo())), [])
 
     def test_ready_with_review_status_passes(self):
         fake = self.fake_gh(state="success")
-        self.assertEqual(ready_gate.evaluate(bash("gh pr ready 5", self.repo())), [])
+        self.assertEqual(ready_check.evaluate(bash("gh pr ready 5", self.repo())), [])
         self.assertIn("5", fake.calls[0])
         self.assertIn("repos/84codes/machines/commits/abc1234def/status", fake.calls[1])
 
-    def test_ready_without_review_status_is_blocked(self):
+    def test_ready_without_review_status_warns(self):
         self.fake_gh(state="missing")
-        reasons = ready_gate.evaluate(bash("gh pr ready", self.repo()))
+        reasons = ready_check.evaluate(bash("gh pr ready", self.repo()))
         self.assertIn("abc1234", reasons[0])
         self.assertIn("workflow:review", reasons[0])
 
     def test_bare_ready_on_reviewed_branch_passes(self):
         self.fake_gh(state="success")
-        self.assertEqual(ready_gate.evaluate(bash("gh pr ready", self.repo())), [])
+        self.assertEqual(ready_check.evaluate(bash("gh pr ready", self.repo())), [])
 
     def test_draft_false_is_not_a_draft(self):
-        reasons = ready_gate.evaluate(bash("gh pr create --draft=false", self.repo()))
+        reasons = ready_check.evaluate(bash("gh pr create --draft=false", self.repo()))
         self.assertEqual(len(reasons), 1)
 
-    def test_undo_false_is_gated(self):
+    def test_undo_false_is_checked(self):
         self.fake_gh(state="missing")
-        self.assertEqual(len(ready_gate.evaluate(bash("gh pr ready --undo=false", self.repo()))), 1)
+        self.assertEqual(
+            len(ready_check.evaluate(bash("gh pr ready --undo=false", self.repo()))), 1
+        )
 
     def test_ready_undo_passes(self):
         fake = self.fake_gh(state="missing")
-        self.assertEqual(ready_gate.evaluate(bash("gh pr ready --undo", self.repo())), [])
+        self.assertEqual(ready_check.evaluate(bash("gh pr ready --undo", self.repo())), [])
         self.assertEqual(fake.calls, [])
 
     def test_repo_flag_and_url_select_the_repo(self):
         self.fake_gh(state="missing")
-        cwd = self.repo(UNLISTED)
+        cwd = self.repo(OUTSIDE)
         for cmd in (
             "gh pr ready 5 -R 84codes/machines",
             "gh pr ready https://github.com/84codes/machines/pull/5",
         ):
-            self.assertEqual(len(ready_gate.evaluate(bash(cmd, cwd))), 1, cmd)
-        self.assertEqual(ready_gate.evaluate(bash("gh pr ready 5 -R 84codes/other", cwd)), [])
+            self.assertEqual(len(ready_check.evaluate(bash(cmd, cwd))), 1, cmd)
+        self.assertEqual(ready_check.evaluate(bash("gh pr ready 5 -R someone/other", cwd)), [])
 
-    def test_ready_after_cd_into_listed_repo_is_gated(self):
+    def test_ready_after_cd_into_org_repo_is_checked(self):
         self.fake_gh(state="failure")
         path = self.repo()
         payload = bash(f"cd {path} && gh pr ready", "/")
-        self.assertIn("found: failure", ready_gate.evaluate(payload)[0])
+        self.assertIn("found: failure", ready_check.evaluate(payload)[0])
 
-    def test_gh_error_blocks_with_the_error(self):
-        self.fake_gh(error="HTTP 502")
-        payload = json.dumps(bash("gh pr ready", self.repo()))
-        stderr = io.StringIO()
+    def run_main(self, payload):
+        stdout = io.StringIO()
         with (
-            unittest.mock.patch("sys.stdin", io.StringIO(payload)),
-            unittest.mock.patch("sys.stderr", stderr),
+            unittest.mock.patch("sys.stdin", io.StringIO(json.dumps(payload))),
+            unittest.mock.patch("sys.stdout", stdout),
         ):
-            self.assertEqual(ready_gate.main(), 2)
-        self.assertIn("HTTP 502", stderr.getvalue())
+            self.assertEqual(ready_check.main(), 0)
+        return stdout.getvalue()
+
+    def test_warning_reaches_claude_and_never_blocks(self):
+        self.fake_gh(state="missing")
+        output = json.loads(self.run_main(bash("gh pr ready", self.repo())))
+        self.assertIn("workflow:review", output["hookSpecificOutput"]["additionalContext"])
+
+    def test_gh_error_is_reported_and_does_not_block(self):
+        self.fake_gh(error="HTTP 502")
+        output = json.loads(self.run_main(bash("gh pr ready", self.repo())))
+        self.assertIn("HTTP 502", output["hookSpecificOutput"]["additionalContext"])
+
+    def test_no_output_when_reviewed(self):
+        self.fake_gh(state="success")
+        self.assertEqual(self.run_main(bash("gh pr ready", self.repo())), "")
 
 
 class TestPrFlow(RepoTest):
     URL = "https://github.com/84codes/machines/pull/7\n"
 
-    def test_draft_in_listed_repo_starts_review(self):
+    def test_draft_in_org_repo_starts_review(self):
         found = pr_flow.created_draft(bash("gh pr create --draft --fill", self.repo(), self.URL))
         self.assertEqual(found, (("84codes", "machines"), "7", self.URL.strip()))
 
@@ -193,8 +206,8 @@ class TestPrFlow(RepoTest):
         self.assertIn("workflow:review", context)
         self.assertIn("gh pr ready 7 -R 84codes/machines", context)
 
-    def test_no_review_for_unlisted_non_draft_or_failed_create(self):
-        other = "https://github.com/84codes/other/pull/7"
+    def test_no_review_outside_orgs_non_draft_or_failed_create(self):
+        other = "https://github.com/someone/other/pull/7"
         cases = [
             bash("gh pr create --draft", self.repo(), other),
             bash("gh pr create", self.repo(), self.URL),
@@ -206,15 +219,15 @@ class TestPrFlow(RepoTest):
 
 
 class TestSessionRules(RepoTest):
-    def test_listed_repo_gets_org_and_language_rules(self):
+    def test_org_repo_gets_org_and_language_rules(self):
         text = session_rules.rules_for(str(self.repo(files=("Gemfile", "package.json"))))
         self.assertIn("# 84codes workflow rules", text)
         self.assertIn("# Ruby rules", text)
         self.assertIn("# Node rules", text)
         self.assertNotIn("# Crystal rules", text)
 
-    def test_unlisted_repo_and_no_repo_get_nothing(self):
-        self.assertEqual(session_rules.rules_for(str(self.repo(UNLISTED))), "")
+    def test_outside_repo_and_no_repo_get_nothing(self):
+        self.assertEqual(session_rules.rules_for(str(self.repo(OUTSIDE))), "")
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(session_rules.rules_for(tmp), "")
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PostToolUse hook: after a draft PR opens in a listed repo, tell Claude to run the review.
+"""PostToolUse hook: after a draft PR opens in an 84codes repo, tell Claude to run the review.
 
 Prints hook JSON with additionalContext, or nothing.
 """
@@ -24,7 +24,7 @@ if a human must approve."""
 
 
 def created_draft(payload: dict) -> tuple[common.Repo, str, str] | None:
-    """Return (repo, number, url) when the Bash call opened a draft PR in a listed repo."""
+    """Return (repo, number, url) when the Bash call opened a draft PR in an 84codes repo."""
     if payload.get("tool_name") != "Bash":
         return None
     command = (payload.get("tool_input") or {}).get("command", "")
@@ -39,7 +39,7 @@ def created_draft(payload: dict) -> tuple[common.Repo, str, str] | None:
     response = payload.get("tool_response") or {}
     output = response.get("stdout", "") if isinstance(response, dict) else str(response)
     found = common.pr_url(output)
-    if not found or not common.is_listed(found[0]):
+    if not found or not common.in_scope(found[0]):
         return None
     repo, number = found
     return repo, number, f"https://github.com/{'/'.join(repo)}/pull/{number}"

@@ -26,7 +26,7 @@ If the plugin's commands don't show up in the `/` menu, run `/reload-plugins`.
 | --- | --- |
 | [gem](plugins/gem) | Ruby gem helpers. Includes `/gem:bump` for changelog-rich dependency bumps. |
 | [pr-template](plugins/pr-template) | Blocks pull requests in 84codes enterprise repositories whose body does not follow the PR template, and adds PR description rules to the session context. |
-| [workflow](plugins/workflow) | The 84codes pull request workflow: org rules, a clean-context review before a pull request goes ready, and a gate that blocks ready without it. |
+| [workflow](plugins/workflow) | The 84codes pull request workflow: org rules, a clean-context review before a pull request goes ready, and a check that warns when a pull request goes ready without it. |
 
 ## Developing plugins
 

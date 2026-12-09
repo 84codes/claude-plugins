@@ -8,8 +8,9 @@ import subprocess
 from pathlib import Path
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
-REPOS_FILE = PLUGIN_ROOT / "repos.txt"
 STATUS_CONTEXT = "claude-review/local"
+# The active (not archived) orgs in the 84codes GitHub enterprise, in lower case.
+OWNERS = {"84codes", "84ops", "cloudamqp", "lavinmq"}
 
 Repo = tuple[str, str]
 
@@ -29,17 +30,8 @@ def run(cmd: list[str], cwd: str = ".", timeout: float = 20) -> str:
     return proc.stdout.strip()
 
 
-def listed_repos(path: Path = REPOS_FILE) -> set[Repo]:
-    repos = set()
-    for line in path.read_text().splitlines():
-        slug = parse_slug(line.split("#", 1)[0].strip())
-        if slug:
-            repos.add(slug)
-    return repos
-
-
-def is_listed(repo: Repo | None, path: Path = REPOS_FILE) -> bool:
-    return repo is not None and repo in listed_repos(path)
+def in_scope(repo: Repo | None) -> bool:
+    return repo is not None and repo[0] in OWNERS
 
 
 def parse_slug(slug: str | None) -> Repo | None:

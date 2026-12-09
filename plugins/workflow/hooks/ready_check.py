@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""PreToolUse hook: in listed repos, a PR goes ready only after the workflow review.
+"""PreToolUse hook: in an 84codes repo, warn Claude when a PR goes ready without the review.
 
-Blocks `gh pr create` without --draft, and `gh pr ready` when the PR's head commit has no
-successful claude-review/local status. Exit 0 lets the call run. Exit 2 blocks it, and
-Claude reads stderr.
+Warns on `gh pr create` without --draft, and on `gh pr ready` when the PR's head commit has
+no successful claude-review/local status. It never blocks the call: the warning reaches
+Claude as additionalContext and the command runs.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ def review_state(repo: common.Repo, selector: str | None, directory: str) -> tup
 
 
 def check(seg: list[str], directory: str) -> str | None:
-    """Return the reason to block one simple command, or None."""
+    """Return the warning for one simple command, or None."""
     ready, create = common.gh_pr(seg, "ready"), common.gh_pr(seg, "create")
     if not (ready or create):
         return None
@@ -51,21 +51,21 @@ def check(seg: list[str], directory: str) -> str | None:
     if create and any(arg in DRAFT_FLAGS for arg in seg):
         return None
     repo = common.target_repo(seg, directory)
-    if not common.is_listed(repo):
+    if not common.in_scope(repo):
         return None
     slug = "/".join(repo)
     if create:
         return (
-            f"{slug} uses the 84codes workflow: open the PR as a draft (add --draft). "
-            "The workflow review runs on the draft, then the PR goes ready."
+            f"{slug}: this PR opens ready, not as a draft, so the workflow review did not run. "
+            "Run the workflow:review skill on it now. Next time, open the PR with --draft."
         )
     sha, state = review_state(repo, pr_selector(seg), directory)
     if state == "success":
         return None
     return (
         f"{slug}: the head commit {sha[:7]} has no successful {common.STATUS_CONTEXT} status "
-        f"(found: {state}). Run the workflow:review skill on this branch. It marks the head "
-        "commit when the review is done. A push after the review needs a new review."
+        f"(found: {state}), so the PR goes ready without the workflow review. Tell the user, "
+        "and offer to run the workflow:review skill on this branch."
     )
 
 
@@ -74,24 +74,27 @@ def evaluate(payload: dict) -> list[str]:
         return []
     command = (payload.get("tool_input") or {}).get("command", "")
     cwd = payload.get("cwd") or "."
-    reasons = []
+    warnings = []
     for seg, directory in common.segments(command, cwd):
-        reason = check(seg, directory)
-        if reason:
-            reasons.append(reason)
-    return reasons
+        warning = check(seg, directory)
+        if warning:
+            warnings.append(warning)
+    return warnings
 
 
 def main() -> int:
     payload = json.load(sys.stdin)
     try:
-        reasons = evaluate(payload)
+        warnings = evaluate(payload)
     except (common.GhError, OSError) as err:
-        reasons = [f"workflow ready gate could not check the review status: {err}"]
-    if not reasons:
-        return 0
-    print("\n".join(reasons), file=sys.stderr)
-    return 2
+        warnings = [f"The workflow ready check could not read the review status: {err}"]
+    if warnings:
+        context = "\n".join(warnings)
+        output = {
+            "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": context}
+        }
+        print(json.dumps(output))
+    return 0
 
 
 if __name__ == "__main__":
