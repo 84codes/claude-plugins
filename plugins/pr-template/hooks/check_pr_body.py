@@ -18,8 +18,10 @@ import urllib.request
 from pathlib import Path
 from typing import Callable, Optional
 
-OWNERS = {"84codes"}
+# The active (not archived) orgs in the 84codes GitHub enterprise, in lower case.
+OWNERS = {"84codes", "84ops", "cloudamqp", "lavinmq"}
 ORG_TEMPLATE_REPO = ".github"
+ENTERPRISE_DEFAULT_OWNER = "84codes"
 TEMPLATE_DIRS = (".github", "", "docs")
 TEMPLATE_NAME = "pull_request_template.md"
 RAW_URL = "https://raw.githubusercontent.com/{owner}/{repo}/HEAD/{path}"
@@ -71,6 +73,7 @@ def fetch_raw(owner: str, repo: str, directory: str) -> str | None:
             with urllib.request.urlopen(url, timeout=timeout) as response:
                 return response.read().decode()
         except urllib.error.HTTPError as err:
+            err.close()
             if err.code != 404:
                 raise
     return None
@@ -117,7 +120,7 @@ def local_template(owner: str, repo: str, cwd: str) -> tuple[bool, str | None]:
 
 
 def find_template(owner: str, repo: str, cwd: str, fetch: Fetch) -> str | None:
-    """Same order as GitHub: the repository's own template, else the org default."""
+    """The repository's own template, else the org default, else the enterprise default."""
     checkout, text = local_template(owner, repo, cwd)
     if text is not None:
         return text
@@ -127,10 +130,11 @@ def find_template(owner: str, repo: str, cwd: str, fetch: Fetch) -> str | None:
             return text
     if repo == ORG_TEMPLATE_REPO:
         return None
-    for directory in TEMPLATE_DIRS:
-        text = fetch(owner, ORG_TEMPLATE_REPO, directory)
-        if text is not None:
-            return text
+    for default_owner in dict.fromkeys((owner, ENTERPRISE_DEFAULT_OWNER)):
+        for directory in TEMPLATE_DIRS:
+            text = fetch(default_owner, ORG_TEMPLATE_REPO, directory)
+            if text is not None:
+                return text
     return None
 
 
@@ -307,23 +311,40 @@ def gh_api_call(seg: list[str], command: str, cwd: str, env: dict) -> Call | Non
     return Call(command + "\n" + extra, slug)
 
 
+def expand(token: str, variables: dict) -> str:
+    """Expand $NAME and ${NAME} that the command or the environment defines. Leave others."""
+
+    def value(match: re.Match) -> str:
+        name = match.group(1) or match.group(2)
+        return variables.get(name, os.environ.get(name, match.group(0)))
+
+    return re.sub(r"\$\{(\w+)\}|\$(\w+)", value, token)
+
+
 def bash_calls(command: str, cwd: str) -> list[Call]:
-    calls, directory = [], cwd
+    calls, directory, variables, exported = [], cwd, {}, {}
     for seg in segments(command):
         env = {}
+        exporting = seg[0] == "export"
+        if exporting:
+            seg = seg[1:]
         while seg and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", seg[0]):
             name, _, value = seg.pop(0).partition("=")
-            env[name] = value
+            env[name] = expand(value, variables)
         if not seg:
+            variables.update(env)
+            if exporting:
+                exported.update(env)
             continue
+        seg = [expand(tok, {**variables, **env}) for tok in seg]
         if seg[0] == "cd" and len(seg) > 1:
             directory = str(Path(directory) / Path(seg[1]).expanduser())
             continue
         call = None
         if seg[:2] == ["gh", "pr"] and len(seg) > 2 and seg[2] in ("create", "edit"):
-            call = gh_pr_call(seg, command, directory, env)
+            call = gh_pr_call(seg, command, directory, {**exported, **env})
         elif seg[:2] == ["gh", "api"]:
-            call = gh_api_call(seg, command, directory, env)
+            call = gh_api_call(seg, command, directory, {**exported, **env})
         if call is not None:
             call.repo = call.repo or remote_repo(directory)
             call.cwd = directory
@@ -381,9 +402,9 @@ def main() -> int:
     print(
         "Blocked: the pull request body does not follow the repository's PR template.\n"
         + "\n".join(reasons)
-        + "\nUse the repository's pull_request_template.md, or the org default in "
-        "84codes/.github when the repository has none. Keep every heading, replace the "
-        "italic guidance and the HTML comment with your answers, and try again.",
+        + "\nUse the repository's pull_request_template.md, else the default in the org's "
+        ".github repository, else the one in 84codes/.github. Keep every heading, replace "
+        "the italic guidance and the HTML comment with your answers, and try again.",
         file=sys.stderr,
     )
     return 2

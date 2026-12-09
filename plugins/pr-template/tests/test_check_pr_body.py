@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import subprocess
@@ -88,6 +89,16 @@ class GhPrCreate(unittest.TestCase):
             Path(tmp, "body.md").write_text("## Summary\nstuff")
             self.assertTrue(hook.evaluate(bash(cmd, cwd=tmp), ORG_ONLY))
 
+    def test_body_file_from_shell_variable_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "body.md").write_text(GOOD_BODY)
+            for cmd in (
+                f"F={tmp}/body.md; gh pr create -R 84codes/api -t t --body-file $F",
+                f'F={tmp}/body.md && gh pr create -R 84codes/api --body-file "${{F}}"',
+                f"export F={tmp}/body.md; gh pr create -R 84codes/api --body-file $F",
+            ):
+                self.assertEqual(hook.evaluate(bash(cmd), ORG_ONLY), [], cmd)
+
     def test_chained_command_is_checked(self):
         cmd = "git push -u origin HEAD && gh pr create -R 84codes/api --body 'short'"
         self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
@@ -110,6 +121,10 @@ class GhPrCreate(unittest.TestCase):
 
     def test_continuation_with_unbalanced_heredoc_quote(self):
         cmd = "gh pr edit 12 \\\n  -R 84codes/api --body-file - <<'EOF'\nit's short\nEOF"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_exported_gh_repo_is_used(self):
+        cmd = "export GH_REPO=cloudamqp/api; gh pr create --title t --body x"
         self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
 
     def test_env_prefix_is_skipped_and_gh_repo_used(self):
@@ -138,8 +153,27 @@ class GhPrCreate(unittest.TestCase):
 
 
 class Scope(unittest.TestCase):
-    def test_other_owner_is_ignored(self):
+    def test_enterprise_org_without_own_default_uses_84codes_default(self):
         cmd = "gh pr create -R cloudamqp/api --body 'anything'"
+        reasons = hook.evaluate(bash(cmd), ORG_ONLY)
+        self.assertIn(
+            "cloudamqp/api: missing heading: WHY are these changes introduced?", reasons[0]
+        )
+
+    def test_enterprise_org_default_wins_over_84codes_default(self):
+        fetch = fetcher(
+            {
+                ("cloudamqp", ".github", ""): REPO_TEMPLATE,
+                ("84codes", ".github", ""): ORG_TEMPLATE,
+            }
+        )
+        cmd = "gh pr create -R CloudAMQP/api --body '## Summary\nx\n## Risk\nLow'"
+        self.assertEqual(hook.evaluate(bash(cmd), fetch), [])
+        reasons = hook.evaluate(bash("gh pr create -R cloudamqp/api --body x"), fetch)
+        self.assertIn("missing heading: Summary", reasons[0])
+
+    def test_other_owner_is_ignored(self):
+        cmd = "gh pr create -R randenab/api --body 'anything'"
         fetch = fetcher({})
         self.assertEqual(hook.evaluate(bash(cmd), fetch), [])
         self.assertEqual(fetch.calls, [])
@@ -193,7 +227,7 @@ class GhPrEditAndApi(unittest.TestCase):
     def test_edit_by_url_uses_url_repo(self):
         cmd = "gh pr edit https://github.com/84codes/api/pull/12 --body 'x'"
         self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
-        other = "gh pr edit https://github.com/cloudamqp/api/pull/12 --body 'x'"
+        other = "gh pr edit https://github.com/randenab/api/pull/12 --body 'x'"
         self.assertEqual(hook.evaluate(bash(other), ORG_ONLY), [])
 
     def test_api_create_is_checked(self):
@@ -319,7 +353,7 @@ class OrgTemplateFetch(unittest.TestCase):
         return mock
 
     def not_found(self, url, timeout):
-        raise hook.urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        raise hook.urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO())
 
     def test_org_template_is_read_without_gh(self):
         def urlopen(url, timeout):
