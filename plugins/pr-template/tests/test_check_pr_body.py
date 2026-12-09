@@ -1,8 +1,10 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -94,6 +96,33 @@ class GhPrCreate(unittest.TestCase):
         cmd = "gh pr create -R 84codes/api --body-file - <<'EOF'\n## Summary\nit's done\nEOF"
         self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
 
+    def test_newline_separated_command_is_checked(self):
+        cmd = "git push -u origin HEAD\ngh pr create -R 84codes/api --title t --body 'x'"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_line_continuation_keeps_one_command(self):
+        cmd = "gh pr create -R 84codes/api \\\n  --title t \\\n  --body 'x'"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_inline_comment_does_not_hide_next_line(self):
+        cmd = "git push -u origin HEAD  # push branch\ngh pr create -R 84codes/api --body x"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_continuation_with_unbalanced_heredoc_quote(self):
+        cmd = "gh pr edit 12 \\\n  -R 84codes/api --body-file - <<'EOF'\nit's short\nEOF"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_env_prefix_is_skipped_and_gh_repo_used(self):
+        cmd = "GH_REPO=84codes/api gh pr create --title t --body x"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_body_file_in_home_is_read(self):
+        with tempfile.TemporaryDirectory() as home:
+            Path(home, "body.md").write_text(GOOD_BODY)
+            cmd = "gh pr create -R 84codes/api -t t --body-file ~/body.md"
+            with unittest.mock.patch.dict(os.environ, {"HOME": home}):
+                self.assertEqual(hook.evaluate(bash(cmd, cwd="/"), ORG_ONLY), [])
+
 
 class Scope(unittest.TestCase):
     def test_other_owner_is_ignored(self):
@@ -148,6 +177,12 @@ class GhPrEditAndApi(unittest.TestCase):
         cmd = "gh pr edit 12 -R 84codes/api --body 'short'"
         self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
 
+    def test_edit_by_url_uses_url_repo(self):
+        cmd = "gh pr edit https://github.com/84codes/api/pull/12 --body 'x'"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+        other = "gh pr edit https://github.com/cloudamqp/api/pull/12 --body 'x'"
+        self.assertEqual(hook.evaluate(bash(other), ORG_ONLY), [])
+
     def test_api_create_is_checked(self):
         bad = "gh api repos/84codes/api/pulls -f title=t -f head=x -f base=main -f body='short'"
         self.assertTrue(hook.evaluate(bash(bad), ORG_ONLY))
@@ -181,6 +216,13 @@ class McpTools(unittest.TestCase):
     def test_bad_body_is_blocked(self):
         tool = "mcp__github__update_pull_request"
         self.assertTrue(hook.evaluate(self.payload("short", tool), ORG_ONLY))
+
+    def test_create_without_body_is_blocked(self):
+        payload = {
+            "tool_name": "mcp__github__create_pull_request",
+            "tool_input": {"owner": "84codes", "repo": "api", "title": "t"},
+        }
+        self.assertTrue(hook.evaluate(payload, ORG_ONLY))
 
     def test_update_without_body_is_allowed(self):
         payload = {

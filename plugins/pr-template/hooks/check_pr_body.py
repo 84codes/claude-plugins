@@ -112,18 +112,22 @@ def problems(body: str, template: str) -> list[str]:
 
 
 def tokens(command: str) -> list[str]:
+    joined = command.replace("\\\n", " ")
     try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+        lexer = shlex.shlex(joined, posix=True, punctuation_chars=";&|\n")
+        lexer.whitespace = " \t\r"
         lexer.whitespace_split = True
+        # shlex drops the newline together with a # comment, which joins two commands.
+        lexer.commenters = ""
         return list(lexer)
     except ValueError:
-        return command.split()
+        return joined.replace("\n", " ; ").split()
 
 
 def segments(command: str) -> list[list[str]]:
     out, current = [], []
     for tok in tokens(command):
-        if tok and set(tok) <= set(";&|"):
+        if tok and set(tok) <= set(";&|\n"):
             out.append(current)
             current = []
         else:
@@ -164,7 +168,7 @@ def remote_repo(directory: str) -> tuple[str, str] | None:
 
 
 def read_file(path: str, cwd: str) -> str:
-    full = Path(cwd, path).expanduser()
+    full = Path(cwd) / Path(path).expanduser()
     return full.read_text() if full.is_file() else ""
 
 
@@ -176,7 +180,15 @@ class Call:
         self.repo = repo
 
 
-def gh_pr_call(seg: list[str], command: str, cwd: str) -> Call | None:
+def pr_url_repo(args: list[str]) -> tuple[str, str] | None:
+    for arg in args:
+        url = re.match(r"^https://github\.com/([^/]+)/([^/]+)/pull/\d+", arg)
+        if url:
+            return url.group(1), url.group(2)
+    return None
+
+
+def gh_pr_call(seg: list[str], command: str, cwd: str, env: dict) -> Call | None:
     args = seg[3:]
     if seg[2] == "create" and "--web" in args:
         return None
@@ -185,7 +197,8 @@ def gh_pr_call(seg: list[str], command: str, cwd: str) -> Call | None:
     if seg[2] == "edit" and not has_body:
         return None
     extra = read_file(body_file, cwd) if body_file and body_file != "-" else ""
-    repo = parse_slug(flag_value(args, ("--repo", "-R")) or os.environ.get("GH_REPO"))
+    repo = parse_slug(flag_value(args, ("--repo", "-R"))) or pr_url_repo(args)
+    repo = repo or parse_slug(env.get("GH_REPO") or os.environ.get("GH_REPO"))
     return Call(command + "\n" + extra, repo)
 
 
@@ -211,12 +224,18 @@ def gh_api_call(seg: list[str], command: str, cwd: str) -> Call | None:
 def bash_calls(command: str, cwd: str) -> list[Call]:
     calls, directory = [], cwd
     for seg in segments(command):
+        env = {}
+        while seg and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", seg[0]):
+            name, _, value = seg.pop(0).partition("=")
+            env[name] = value
+        if not seg:
+            continue
         if seg[0] == "cd" and len(seg) > 1:
             directory = str(Path(directory) / Path(seg[1]).expanduser())
             continue
         call = None
         if seg[:2] == ["gh", "pr"] and len(seg) > 2 and seg[2] in ("create", "edit"):
-            call = gh_pr_call(seg, command, directory)
+            call = gh_pr_call(seg, command, directory, env)
         elif seg[:2] == ["gh", "api"]:
             call = gh_api_call(seg, command, directory)
         if call is not None:
@@ -225,13 +244,13 @@ def bash_calls(command: str, cwd: str) -> list[Call]:
     return calls
 
 
-def mcp_call(tool_input: dict) -> Call | None:
+def mcp_call(tool: str, tool_input: dict) -> Call | None:
     body = tool_input.get("body")
-    if body is None:
+    if body is None and tool.endswith("update_pull_request"):
         return None
     owner, repo = tool_input.get("owner"), tool_input.get("repo")
     slug = (owner, repo) if owner and repo else parse_slug(tool_input.get("repo"))
-    return Call(str(body), slug)
+    return Call(str(body or ""), slug)
 
 
 def find_calls(payload: dict) -> list[Call]:
@@ -240,7 +259,7 @@ def find_calls(payload: dict) -> list[Call]:
     if tool == "Bash":
         return bash_calls(tool_input.get("command", ""), cwd)
     if re.search(r"(create|update)_pull_request$", tool):
-        call = mcp_call(tool_input)
+        call = mcp_call(tool, tool_input)
         return [call] if call else []
     return []
 
