@@ -13,6 +13,8 @@ import shlex
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -20,6 +22,9 @@ OWNERS = {"84codes"}
 ORG_TEMPLATE_REPO = ".github"
 TEMPLATE_DIRS = (".github", "", "docs")
 TEMPLATE_NAME = "pull_request_template.md"
+RAW_URL = "https://raw.githubusercontent.com/{owner}/{repo}/HEAD/{path}"
+# Raw URLs match case exactly, so try the two spellings GitHub documents.
+RAW_NAMES = (TEMPLATE_NAME, "PULL_REQUEST_TEMPLATE.md")
 GUIDANCE_PREFIX_MIN = 20
 GUIDANCE_PREFIX_MAX = 40
 # All lookups share one budget that ends before the 60 s hook timeout in hooks.json.
@@ -36,10 +41,8 @@ def gh_api(path: str, raw: bool = False) -> str | None:
     cmd = ["gh", "api", path]
     if raw:
         cmd += ["-H", "Accept: application/vnd.github.raw"]
-    remaining = DEADLINE - time.monotonic()
-    if remaining <= 0:
-        raise TemplateLookupError(f"no time left for `gh api {path}`")
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=min(20, remaining))
+    timeout = min(20, remaining_time(f"`gh api {path}`"))
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if proc.returncode == 0:
         return proc.stdout
     if "404" in proc.stderr or "Not Found" in proc.stdout + proc.stderr:
@@ -49,8 +52,36 @@ def gh_api(path: str, raw: bool = False) -> str | None:
     )
 
 
+def remaining_time(what: str) -> float:
+    remaining = DEADLINE - time.monotonic()
+    if remaining <= 0:
+        raise TemplateLookupError(f"no time left for {what}")
+    return remaining
+
+
+def fetch_raw(owner: str, repo: str, directory: str) -> str | None:
+    """Read a public repository's template without auth. Raise OSError when unreachable."""
+    for name in RAW_NAMES:
+        path = f"{directory}/{name}".lstrip("/")
+        url = RAW_URL.format(owner=owner, repo=repo, path=path)
+        try:
+            timeout = min(10, remaining_time(url))
+            with urllib.request.urlopen(url, timeout=timeout) as response:
+                return response.read().decode()
+        except urllib.error.HTTPError as err:
+            if err.code != 404:
+                raise
+    return None
+
+
 def fetch_template(owner: str, repo: str, directory: str) -> str | None:
     """Return the template in one directory of a repository, matched without case."""
+    if repo == ORG_TEMPLATE_REPO:
+        # The org repo is public, so cloud sessions can read it without attaching it.
+        try:
+            return fetch_raw(owner, repo, directory)
+        except OSError:
+            pass
     listing = gh_api(f"repos/{owner}/{repo}/contents/{directory}".rstrip("/"))
     if listing is None:
         return None
@@ -63,9 +94,31 @@ def fetch_template(owner: str, repo: str, directory: str) -> str | None:
     return None
 
 
-def find_template(owner: str, repo: str, fetch: Fetch) -> str | None:
-    """Same order as GitHub: the repository's own template, else the org default."""
+def local_template(owner: str, repo: str, cwd: str) -> tuple[bool, str | None]:
+    """Return (checkout found, template) from a local checkout of the repository."""
+    proc = subprocess.run(
+        ["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True
+    )
+    remote = remote_repo(cwd) if proc.returncode == 0 else None
+    if remote is None or (remote[0].lower(), remote[1].lower()) != (owner, repo):
+        return False, None
+    root = Path(proc.stdout.strip())
     for directory in TEMPLATE_DIRS:
+        folder = root / directory
+        if not folder.is_dir():
+            continue
+        for entry in sorted(folder.iterdir()):
+            if entry.is_file() and entry.name.lower() == TEMPLATE_NAME:
+                return True, entry.read_text()
+    return True, None
+
+
+def find_template(owner: str, repo: str, cwd: str, fetch: Fetch) -> str | None:
+    """Same order as GitHub: the repository's own template, else the org default."""
+    checkout, text = local_template(owner, repo, cwd)
+    if text is not None:
+        return text
+    for directory in () if checkout else TEMPLATE_DIRS:
         text = fetch(owner, repo, directory)
         if text is not None:
             return text
@@ -183,9 +236,10 @@ def read_file(path: str, cwd: str) -> str:
 class Call:
     """One pull request write found in a tool call."""
 
-    def __init__(self, body: str, repo: tuple[str, str] | None):
+    def __init__(self, body: str, repo: tuple[str, str] | None, cwd: str = "."):
         self.body = body
         self.repo = repo
+        self.cwd = cwd
 
 
 def pr_url_repo(args: list[str]) -> tuple[str, str] | None:
@@ -269,6 +323,7 @@ def bash_calls(command: str, cwd: str) -> list[Call]:
             call = gh_api_call(seg, command, directory, env)
         if call is not None:
             call.repo = call.repo or remote_repo(directory)
+            call.cwd = directory
             calls.append(call)
     return calls
 
@@ -289,6 +344,8 @@ def find_calls(payload: dict) -> list[Call]:
         return bash_calls(tool_input.get("command", ""), cwd)
     if re.search(r"(create|update)_pull_request$", tool):
         call = mcp_call(tool, tool_input)
+        if call:
+            call.cwd = cwd
         return [call] if call else []
     return []
 
@@ -300,7 +357,7 @@ def evaluate(payload: dict, fetch: Fetch = fetch_template) -> list[str]:
         if call.repo is None or call.repo[0].lower() not in OWNERS:
             continue
         owner, repo = call.repo[0].lower(), call.repo[1].lower()
-        template = find_template(owner, repo, fetch)
+        template = find_template(owner, repo, call.cwd, fetch)
         if template is None:
             continue
         found = problems(call.body, template)
