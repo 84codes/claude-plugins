@@ -112,10 +112,6 @@ def flag_value(args: list[str], names: tuple[str, ...]) -> str | None:
     return None
 
 
-def has_flag(args: list[str], names: tuple[str, ...]) -> bool:
-    return any(arg in names or arg.split("=", 1)[0] in names for arg in args)
-
-
 def gh_pr(seg: list[str], sub: str) -> bool:
     return seg[:3] == ["gh", "pr", sub]
 

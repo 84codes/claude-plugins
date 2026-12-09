@@ -137,6 +137,10 @@ class TestReadyGate(RepoTest):
         reasons = ready_gate.evaluate(bash("gh pr create --draft=false", self.repo()))
         self.assertEqual(len(reasons), 1)
 
+    def test_undo_false_is_gated(self):
+        self.fake_gh(state="missing")
+        self.assertEqual(len(ready_gate.evaluate(bash("gh pr ready --undo=false", self.repo()))), 1)
+
     def test_ready_undo_passes(self):
         fake = self.fake_gh(state="missing")
         self.assertEqual(ready_gate.evaluate(bash("gh pr ready --undo", self.repo())), [])

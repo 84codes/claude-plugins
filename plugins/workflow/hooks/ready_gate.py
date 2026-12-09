@@ -46,7 +46,7 @@ def check(seg: list[str], directory: str) -> str | None:
     ready, create = common.gh_pr(seg, "ready"), common.gh_pr(seg, "create")
     if not (ready or create):
         return None
-    if ready and common.has_flag(seg, ("--undo",)):
+    if ready and "--undo" in seg:
         return None
     if create and any(arg in DRAFT_FLAGS for arg in seg):
         return None
