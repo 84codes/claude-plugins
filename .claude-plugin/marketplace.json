@@ -16,7 +16,7 @@
     {
       "name": "pr-template",
       "source": "./plugins/pr-template",
-      "description": "Blocks pull requests in 84codes enterprise repositories whose body does not follow the PR template.",
+      "description": "Blocks pull requests in 84codes enterprise repositories whose body does not follow the PR template, and adds PR description rules to the session context.",
       "version": "0.4.0",
       "category": "github",
       "keywords": ["github", "pull-request", "template", "hook"]

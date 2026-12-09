@@ -28,7 +28,7 @@ If the template lookup fails for a reason other than "not found", the hook block
 
 ## PR description rules
 
-At session start, on resume, and after compaction, a SessionStart hook adds the rules in [`pr-descriptions.md`](pr-descriptions.md) to the context. The rules tell Claude to fit the description to the size of the diff and to not retell the code. When Claude updates a description, the rules tell it to rewrite the description to the final change. The template check above makes sure every section is there. These rules are about what goes in each section. To change the rules, edit `pr-descriptions.md`.
+At startup, resume, /clear and after compaction, a SessionStart hook adds the rules in [`pr-descriptions.md`](pr-descriptions.md) to the context. The rules tell Claude to fit the description to the size of the diff and to not retell the code. When Claude updates a description, the rules tell it to rewrite the description to the final change. The template check above makes sure every section is there. These rules are about what goes in each section. To change the rules, edit `pr-descriptions.md`.
 
 ## Requirements
 

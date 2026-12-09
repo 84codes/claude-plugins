@@ -1,5 +1,5 @@
 {
-  "description": "Blocks a pull request create or edit in a repository of an org in the 84codes GitHub enterprise when the body does not follow the PR template. The template is the repository's own, else the org's .github default, else the one in 84codes/.github. Checks gh pr create, gh pr edit, gh api calls to the pulls endpoint, and MCP tools that create or update a pull request. At session start, and again after compaction, adds the PR description rules in pr-descriptions.md to the context.",
+  "description": "Blocks a pull request create or edit in a repository of an org in the 84codes GitHub enterprise when the body does not follow the PR template. The template is the repository's own, else the org's .github default, else the one in 84codes/.github. Checks gh pr create, gh pr edit, gh api calls to the pulls endpoint, and MCP tools that create or update a pull request. At startup, resume, /clear and after compaction, adds the PR description rules in pr-descriptions.md to the context.",
   "hooks": {
     "PreToolUse": [
       {
