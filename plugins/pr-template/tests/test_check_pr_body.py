@@ -280,6 +280,90 @@ class LookupBudget(unittest.TestCase):
             hook.gh_api("repos/84codes/api/contents/.github")
 
 
+def git_checkout(root, remote="https://github.com/84codes/api.git"):
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "remote", "add", "origin", remote], check=True)
+
+
+class LocalTemplate(unittest.TestCase):
+    def test_local_template_is_used_without_network(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            git_checkout(tmp)
+            Path(tmp, ".github").mkdir()
+            Path(tmp, ".github", "PULL_REQUEST_TEMPLATE.md").write_text(REPO_TEMPLATE)
+            fetch = fetcher({})
+            reasons = hook.evaluate(bash("gh pr create --body 'x'", cwd=tmp), fetch)
+            self.assertIn("missing heading: Summary", reasons[0])
+            self.assertEqual(fetch.calls, [])
+
+    def test_checkout_without_template_goes_to_org_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            git_checkout(tmp)
+            fetch = fetcher({("84codes", ".github", ""): ORG_TEMPLATE})
+            self.assertTrue(hook.evaluate(bash("gh pr create --body 'x'", cwd=tmp), fetch))
+            self.assertNotIn("api", {repo for _, repo, _ in fetch.calls})
+
+    def test_checkout_of_another_repo_is_not_used(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            git_checkout(tmp, remote="https://github.com/84codes/other.git")
+            Path(tmp, "pull_request_template.md").write_text(REPO_TEMPLATE)
+            cmd = "gh pr create -R 84codes/api --body 'x'"
+            reasons = hook.evaluate(bash(cmd, cwd=tmp), ORG_ONLY)
+            self.assertIn("missing heading: WHY are these changes introduced?", reasons[0])
+
+
+class OrgTemplateFetch(unittest.TestCase):
+    def response(self, text):
+        mock = unittest.mock.MagicMock()
+        mock.__enter__.return_value.read.return_value = text.encode()
+        return mock
+
+    def not_found(self, url, timeout):
+        raise hook.urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+    def test_org_template_is_read_without_gh(self):
+        def urlopen(url, timeout):
+            if url.endswith("/HEAD/pull_request_template.md"):
+                return self.response(ORG_TEMPLATE)
+            return self.not_found(url, timeout)
+
+        with (
+            unittest.mock.patch.object(hook.urllib.request, "urlopen", urlopen),
+            unittest.mock.patch.object(hook, "gh_api", side_effect=AssertionError("gh")),
+            unittest.mock.patch.object(hook, "RAW_REACHABLE", True),
+        ):
+            self.assertIsNone(hook.fetch_template("84codes", ".github", ".github"))
+            self.assertEqual(hook.fetch_template("84codes", ".github", ""), ORG_TEMPLATE)
+
+    def test_unreachable_raw_host_falls_back_to_gh(self):
+        def urlopen(url, timeout):
+            raise hook.urllib.error.URLError("blocked by proxy")
+
+        with (
+            unittest.mock.patch.object(hook.urllib.request, "urlopen", urlopen),
+            unittest.mock.patch.object(hook, "gh_api", return_value=None) as gh_api,
+            unittest.mock.patch.object(hook, "RAW_REACHABLE", True),
+        ):
+            self.assertIsNone(hook.fetch_template("84codes", ".github", ""))
+            gh_api.assert_called_once()
+
+    def test_unreachable_raw_host_is_tried_once(self):
+        calls = []
+
+        def urlopen(url, timeout):
+            calls.append(url)
+            raise hook.urllib.error.URLError("timed out")
+
+        with (
+            unittest.mock.patch.object(hook.urllib.request, "urlopen", urlopen),
+            unittest.mock.patch.object(hook, "gh_api", return_value=None),
+            unittest.mock.patch.object(hook, "RAW_REACHABLE", True),
+        ):
+            for directory in hook.TEMPLATE_DIRS:
+                hook.fetch_template("84codes", ".github", directory)
+        self.assertEqual(len(calls), 1)
+
+
 class Script(unittest.TestCase):
     def run_script(self, payload):
         return subprocess.run(

@@ -10,7 +10,7 @@ The hook runs before these tool calls:
 - `gh api` calls that write `body` to `repos/<owner>/<repo>/pulls` or `pulls/<number>`
 - MCP tools whose name ends in `create_pull_request` or `update_pull_request`
 
-For a repository owned by `84codes`, the hook gets the template from the default branch with `gh api`. It uses the same order as GitHub: the repository's own `pull_request_template.md` in `.github/`, the root, or `docs/`, then the org default in `84codes/.github`. The hook blocks the call when one of these is true:
+For a repository owned by `84codes`, the hook uses the same order as GitHub: the repository's own `pull_request_template.md` in `.github/`, the root, or `docs/`, then the org default in `84codes/.github`. It reads the repository's template from the local checkout when the session runs in one, else from the default branch with `gh api`. It reads the org default from `raw.githubusercontent.com` without credentials, and uses `gh api` only when that host is not reachable. The hook blocks the call when one of these is true:
 
 - The body does not contain a heading from the template.
 - The body still contains italic guidance text from the template.
