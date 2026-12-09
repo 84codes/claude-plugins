@@ -330,6 +330,7 @@ class OrgTemplateFetch(unittest.TestCase):
         with (
             unittest.mock.patch.object(hook.urllib.request, "urlopen", urlopen),
             unittest.mock.patch.object(hook, "gh_api", side_effect=AssertionError("gh")),
+            unittest.mock.patch.object(hook, "RAW_REACHABLE", True),
         ):
             self.assertIsNone(hook.fetch_template("84codes", ".github", ".github"))
             self.assertEqual(hook.fetch_template("84codes", ".github", ""), ORG_TEMPLATE)
@@ -341,9 +342,26 @@ class OrgTemplateFetch(unittest.TestCase):
         with (
             unittest.mock.patch.object(hook.urllib.request, "urlopen", urlopen),
             unittest.mock.patch.object(hook, "gh_api", return_value=None) as gh_api,
+            unittest.mock.patch.object(hook, "RAW_REACHABLE", True),
         ):
             self.assertIsNone(hook.fetch_template("84codes", ".github", ""))
             gh_api.assert_called_once()
+
+    def test_unreachable_raw_host_is_tried_once(self):
+        calls = []
+
+        def urlopen(url, timeout):
+            calls.append(url)
+            raise hook.urllib.error.URLError("timed out")
+
+        with (
+            unittest.mock.patch.object(hook.urllib.request, "urlopen", urlopen),
+            unittest.mock.patch.object(hook, "gh_api", return_value=None),
+            unittest.mock.patch.object(hook, "RAW_REACHABLE", True),
+        ):
+            for directory in hook.TEMPLATE_DIRS:
+                hook.fetch_template("84codes", ".github", directory)
+        self.assertEqual(len(calls), 1)
 
 
 class Script(unittest.TestCase):

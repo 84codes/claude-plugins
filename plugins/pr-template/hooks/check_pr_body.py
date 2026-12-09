@@ -25,6 +25,8 @@ TEMPLATE_NAME = "pull_request_template.md"
 RAW_URL = "https://raw.githubusercontent.com/{owner}/{repo}/HEAD/{path}"
 # Raw URLs match case exactly, so try the two spellings GitHub documents.
 RAW_NAMES = (TEMPLATE_NAME, "PULL_REQUEST_TEMPLATE.md")
+# Set to False after one failure, so a host that drops traffic costs one timeout, not three.
+RAW_REACHABLE = True
 GUIDANCE_PREFIX_MIN = 20
 GUIDANCE_PREFIX_MAX = 40
 # All lookups share one budget that ends before the 60 s hook timeout in hooks.json.
@@ -76,12 +78,13 @@ def fetch_raw(owner: str, repo: str, directory: str) -> str | None:
 
 def fetch_template(owner: str, repo: str, directory: str) -> str | None:
     """Return the template in one directory of a repository, matched without case."""
-    if repo == ORG_TEMPLATE_REPO:
+    global RAW_REACHABLE
+    if repo == ORG_TEMPLATE_REPO and RAW_REACHABLE:
         # The org repo is public, so cloud sessions can read it without attaching it.
         try:
             return fetch_raw(owner, repo, directory)
         except OSError:
-            pass
+            RAW_REACHABLE = False
     listing = gh_api(f"repos/{owner}/{repo}/contents/{directory}".rstrip("/"))
     if listing is None:
         return None
