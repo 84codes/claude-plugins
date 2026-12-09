@@ -1,0 +1,302 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+HERE = Path(__file__).parent
+SCRIPT = HERE.parent / "hooks" / "check_pr_body.py"
+sys.path.insert(0, str(SCRIPT.parent))
+
+import check_pr_body as hook  # noqa: E402
+
+ORG_TEMPLATE = (HERE / "fixtures" / "org_template.md").read_text()
+REPO_TEMPLATE = "## Summary\n\n_Say what changed and why it matters here._\n\n## Risk\n"
+
+GOOD_BODY = """### WHY are these changes introduced?
+Customers hit a timeout.
+
+### WHAT is this pull request doing?
+Raises the timeout.
+
+### HOW was this pull request tested?
+Specs pass.
+
+### WHERE should the reviewer look?
+Nothing special."""
+
+
+def fetcher(templates):
+    """Fake template lookup: {(owner, repo, directory): text}."""
+    calls = []
+
+    def fetch(owner, repo, directory):
+        calls.append((owner, repo, directory))
+        return templates.get((owner, repo, directory))
+
+    fetch.calls = calls
+    return fetch
+
+
+ORG_ONLY = fetcher({("84codes", ".github", ""): ORG_TEMPLATE})
+
+
+def bash(command, cwd="/nonexistent"):
+    return {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd}
+
+
+def heredoc_create(body, repo="84codes/api"):
+    return f"gh pr create -R {repo} --title t --body \"$(cat <<'EOF'\n{body}\nEOF\n)\""
+
+
+class GhPrCreate(unittest.TestCase):
+    def test_body_with_all_headings_passes(self):
+        self.assertEqual(hook.evaluate(bash(heredoc_create(GOOD_BODY)), ORG_ONLY), [])
+
+    def test_default_claude_body_is_blocked(self):
+        body = "## Summary\n- Raise timeout\n\n## Test plan\n- [x] specs"
+        reasons = hook.evaluate(bash(heredoc_create(body)), ORG_ONLY)
+        self.assertEqual(len(reasons), 1)
+        self.assertIn("missing heading: WHY are these changes introduced?", reasons[0])
+
+    def test_leftover_guidance_is_blocked(self):
+        body = GOOD_BODY + "\n_The problem and who has it, with a link to the source (issue_"
+        reasons = hook.evaluate(bash(heredoc_create(body)), ORG_ONLY)
+        self.assertIn("template text left in: The problem and who has it", reasons[0])
+
+    def test_leftover_html_comment_is_blocked(self):
+        body = (
+            GOOD_BODY + "\n<!--\nReplace the italic text under each heading with your answer.\n-->"
+        )
+        reasons = hook.evaluate(bash(heredoc_create(body)), ORG_ONLY)
+        self.assertIn("template text left in: Replace the italic text", reasons[0])
+
+    def test_fill_without_body_is_blocked(self):
+        self.assertTrue(hook.evaluate(bash("gh pr create -R 84codes/api --fill"), ORG_ONLY))
+
+    def test_web_is_allowed(self):
+        self.assertEqual(hook.evaluate(bash("gh pr create -R 84codes/api --web"), ORG_ONLY), [])
+
+    def test_body_file_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "body.md").write_text(GOOD_BODY)
+            cmd = "gh pr create -R 84codes/api -t t --body-file body.md"
+            self.assertEqual(hook.evaluate(bash(cmd, cwd=tmp), ORG_ONLY), [])
+            Path(tmp, "body.md").write_text("## Summary\nstuff")
+            self.assertTrue(hook.evaluate(bash(cmd, cwd=tmp), ORG_ONLY))
+
+    def test_chained_command_is_checked(self):
+        cmd = "git push -u origin HEAD && gh pr create -R 84codes/api --body 'short'"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_unbalanced_quote_in_heredoc_is_still_checked(self):
+        cmd = "gh pr create -R 84codes/api --body-file - <<'EOF'\n## Summary\nit's done\nEOF"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_newline_separated_command_is_checked(self):
+        cmd = "git push -u origin HEAD\ngh pr create -R 84codes/api --title t --body 'x'"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_line_continuation_keeps_one_command(self):
+        cmd = "gh pr create -R 84codes/api \\\n  --title t \\\n  --body 'x'"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_inline_comment_does_not_hide_next_line(self):
+        cmd = "git push -u origin HEAD  # push branch\ngh pr create -R 84codes/api --body x"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_continuation_with_unbalanced_heredoc_quote(self):
+        cmd = "gh pr edit 12 \\\n  -R 84codes/api --body-file - <<'EOF'\nit's short\nEOF"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_env_prefix_is_skipped_and_gh_repo_used(self):
+        cmd = "GH_REPO=84codes/api gh pr create --title t --body x"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_body_file_in_home_is_read(self):
+        with tempfile.TemporaryDirectory() as home:
+            Path(home, "body.md").write_text(GOOD_BODY)
+            cmd = "gh pr create -R 84codes/api -t t --body-file ~/body.md"
+            with unittest.mock.patch.dict(os.environ, {"HOME": home}):
+                self.assertEqual(hook.evaluate(bash(cmd, cwd="/"), ORG_ONLY), [])
+
+    def test_heading_text_without_heading_syntax_is_blocked(self):
+        body = GOOD_BODY.replace(
+            "### WHY are these changes introduced?", "WHY are these changes introduced?"
+        )
+        reasons = hook.evaluate(bash(heredoc_create(body)), ORG_ONLY)
+        self.assertIn("missing heading: WHY are these changes introduced?", reasons[0])
+
+    def test_asterisk_guidance_is_blocked(self):
+        template = "## Summary\n\n*Describe the change and the reason for it.*\n"
+        fetch = fetcher({("84codes", "api", ".github"): template})
+        body = "## Summary\n*Describe the change and the reason for it.*"
+        self.assertTrue(hook.evaluate(bash(heredoc_create(body)), fetch))
+
+
+class Scope(unittest.TestCase):
+    def test_other_owner_is_ignored(self):
+        cmd = "gh pr create -R cloudamqp/api --body 'anything'"
+        fetch = fetcher({})
+        self.assertEqual(hook.evaluate(bash(cmd), fetch), [])
+        self.assertEqual(fetch.calls, [])
+
+    def test_owner_match_ignores_case(self):
+        self.assertTrue(hook.evaluate(bash(heredoc_create("x", repo="84Codes/api")), ORG_ONLY))
+
+    def test_repo_template_wins_over_org_default(self):
+        fetch = fetcher(
+            {
+                ("84codes", "api", ".github"): REPO_TEMPLATE,
+                ("84codes", ".github", ""): ORG_TEMPLATE,
+            }
+        )
+        good = "## Summary\nRaises the timeout.\n## Risk\nLow"
+        self.assertEqual(hook.evaluate(bash(heredoc_create(good)), fetch), [])
+        reasons = hook.evaluate(bash(heredoc_create(GOOD_BODY)), fetch)
+        self.assertIn("missing heading: Summary", reasons[0])
+
+    def test_no_template_anywhere_allows(self):
+        self.assertEqual(hook.evaluate(bash(heredoc_create("x")), fetcher({})), [])
+
+    def test_unrelated_gh_commands_skip_lookup(self):
+        fetch = fetcher({})
+        for cmd in ("gh pr view 12", "gh pr edit 12 --add-label bug", "gh api repos/84codes/x"):
+            self.assertEqual(hook.evaluate(bash(cmd), fetch), [], cmd)
+        self.assertEqual(fetch.calls, [])
+
+    def test_repo_from_git_remote(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            url = "git@github.com:84codes/api.git"
+            subprocess.run(["git", "-C", tmp, "remote", "add", "origin", url], check=True)
+            self.assertTrue(hook.evaluate(bash("gh pr create --body 'x'", cwd=tmp), ORG_ONLY))
+
+    def test_cd_before_gh_uses_that_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "api")
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            url = "https://github.com/84codes/api"
+            subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", url], check=True)
+            cmd = "cd api && gh pr create --body 'x'"
+            self.assertTrue(hook.evaluate(bash(cmd, cwd=tmp), ORG_ONLY))
+
+
+class GhPrEditAndApi(unittest.TestCase):
+    def test_edit_with_bad_body_is_blocked(self):
+        cmd = "gh pr edit 12 -R 84codes/api --body 'short'"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_edit_by_url_uses_url_repo(self):
+        cmd = "gh pr edit https://github.com/84codes/api/pull/12 --body 'x'"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+        other = "gh pr edit https://github.com/cloudamqp/api/pull/12 --body 'x'"
+        self.assertEqual(hook.evaluate(bash(other), ORG_ONLY), [])
+
+    def test_api_create_is_checked(self):
+        bad = "gh api repos/84codes/api/pulls -f title=t -f head=x -f base=main -f body='short'"
+        self.assertTrue(hook.evaluate(bash(bad), ORG_ONLY))
+        good = f'gh api repos/84codes/api/pulls -f title=t -f body="{GOOD_BODY}"'
+        self.assertEqual(hook.evaluate(bash(good), ORG_ONLY), [])
+
+    def test_api_update_is_checked(self):
+        cmd = "gh api -X PATCH repos/84codes/api/pulls/12 -f body='short'"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_api_placeholders_use_git_remote(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            url = "https://github.com/84codes/api.git"
+            subprocess.run(["git", "-C", tmp, "remote", "add", "origin", url], check=True)
+            cmd = "gh api repos/{owner}/{repo}/pulls -f title=t -f body='short'"
+            self.assertTrue(hook.evaluate(bash(cmd, cwd=tmp), ORG_ONLY))
+
+    def test_api_long_field_form_is_checked(self):
+        cmd = "gh api repos/84codes/api/pulls -f title=t --field=body=short"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_api_placeholders_use_gh_repo_prefix(self):
+        cmd = "GH_REPO=84codes/api gh api repos/{owner}/{repo}/pulls -f body=short"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_api_input_without_body_is_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "title.json").write_text('{"title": "New title"}')
+            cmd = "gh api -X PATCH repos/84codes/api/pulls/12 --input title.json"
+            self.assertEqual(hook.evaluate(bash(cmd, cwd=tmp), ORG_ONLY), [])
+            Path(tmp, "body.json").write_text('{"body": "short"}')
+            cmd = "gh api -X PATCH repos/84codes/api/pulls/12 --input body.json"
+            self.assertTrue(hook.evaluate(bash(cmd, cwd=tmp), ORG_ONLY))
+
+    def test_api_create_without_body_is_blocked(self):
+        cmd = "gh api repos/84codes/api/pulls -f title=t -f head=x -f base=main"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_api_list_with_query_fields_is_ignored(self):
+        cmd = "gh api -X GET repos/84codes/api/pulls -f state=open"
+        self.assertEqual(hook.evaluate(bash(cmd), ORG_ONLY), [])
+        self.assertEqual(hook.evaluate(bash("gh api repos/84codes/api/pulls"), ORG_ONLY), [])
+
+    def test_api_comment_is_ignored(self):
+        cmd = "gh api repos/84codes/api/pulls/12/comments -f body='nit'"
+        self.assertEqual(hook.evaluate(bash(cmd), ORG_ONLY), [])
+
+
+class McpTools(unittest.TestCase):
+    def payload(self, body, tool="mcp__github__create_pull_request"):
+        return {"tool_name": tool, "tool_input": {"owner": "84codes", "repo": "api", "body": body}}
+
+    def test_good_body_passes(self):
+        self.assertEqual(hook.evaluate(self.payload(GOOD_BODY), ORG_ONLY), [])
+
+    def test_bad_body_is_blocked(self):
+        tool = "mcp__github__update_pull_request"
+        self.assertTrue(hook.evaluate(self.payload("short", tool), ORG_ONLY))
+
+    def test_create_without_body_is_blocked(self):
+        payload = {
+            "tool_name": "mcp__github__create_pull_request",
+            "tool_input": {"owner": "84codes", "repo": "api", "title": "t"},
+        }
+        self.assertTrue(hook.evaluate(payload, ORG_ONLY))
+
+    def test_update_without_body_is_allowed(self):
+        payload = {
+            "tool_name": "mcp__github__update_pull_request",
+            "tool_input": {"owner": "84codes", "repo": "api", "title": "t"},
+        }
+        self.assertEqual(hook.evaluate(payload, ORG_ONLY), [])
+
+
+class LookupBudget(unittest.TestCase):
+    def test_spent_budget_fails_closed_without_calling_gh(self):
+        with (
+            unittest.mock.patch.object(hook, "DEADLINE", 0.0),
+            self.assertRaises(hook.TemplateLookupError),
+        ):
+            hook.gh_api("repos/84codes/api/contents/.github")
+
+
+class Script(unittest.TestCase):
+    def run_script(self, payload):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT)],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+        )
+
+    def test_non_pr_command_exits_zero_without_network(self):
+        proc = self.run_script(bash("gh run list"))
+        self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+
+    def test_other_tool_exits_zero(self):
+        proc = self.run_script({"tool_name": "Read", "tool_input": {"file_path": "/x"}})
+        self.assertEqual(proc.returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
