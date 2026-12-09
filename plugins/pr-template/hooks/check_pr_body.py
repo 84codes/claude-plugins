@@ -12,6 +12,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -21,6 +22,8 @@ TEMPLATE_DIRS = (".github", "", "docs")
 TEMPLATE_NAME = "pull_request_template.md"
 GUIDANCE_PREFIX_MIN = 20
 GUIDANCE_PREFIX_MAX = 40
+# All lookups share one budget that ends before the 60 s hook timeout in hooks.json.
+DEADLINE = time.monotonic() + 45
 
 Fetch = Callable[[str, str, str], Optional[str]]
 
@@ -33,7 +36,10 @@ def gh_api(path: str, raw: bool = False) -> str | None:
     cmd = ["gh", "api", path]
     if raw:
         cmd += ["-H", "Accept: application/vnd.github.raw"]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+    remaining = DEADLINE - time.monotonic()
+    if remaining <= 0:
+        raise TemplateLookupError(f"no time left for `gh api {path}`")
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=min(20, remaining))
     if proc.returncode == 0:
         return proc.stdout
     if "404" in proc.stderr or "Not Found" in proc.stdout + proc.stderr:
@@ -217,12 +223,19 @@ def has_body_key(path: str, cwd: str) -> bool:
 
 def gh_api_call(seg: list[str], command: str, cwd: str, env: dict) -> Call | None:
     path = next((a for a in seg[2:] if re.match(r"^/?repos/[^/]+/[^/]+/pulls(/\d+)?$", a)), None)
-    if path is None:
+    method = (flag_value(seg, ("-X", "--method")) or "").upper()
+    if path is None or method == "GET":
         return None
     fields = [re.sub(r"^--(raw-)?field=", "", a) for a in seg]
     fields = [f for f in fields if f.startswith("body=")]
     input_file = flag_value(seg, ("--input",))
-    if not fields and (input_file is None or not has_body_key(input_file, cwd)):
+    writes = input_file is not None or any(
+        re.match(r"^(-[fF]|--field|--raw-field)(=|$)", a) for a in seg
+    )
+    # gh sends a POST when fields are given, so a write to the collection creates a PR.
+    creates = writes and not re.search(r"/pulls/\d+$", path)
+    has_body = fields or (input_file is not None and has_body_key(input_file, cwd))
+    if not creates and not has_body:
         return None
     extra = ""
     for field in fields:

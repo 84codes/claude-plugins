@@ -231,6 +231,15 @@ class GhPrEditAndApi(unittest.TestCase):
             cmd = "gh api -X PATCH repos/84codes/api/pulls/12 --input body.json"
             self.assertTrue(hook.evaluate(bash(cmd, cwd=tmp), ORG_ONLY))
 
+    def test_api_create_without_body_is_blocked(self):
+        cmd = "gh api repos/84codes/api/pulls -f title=t -f head=x -f base=main"
+        self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_api_list_with_query_fields_is_ignored(self):
+        cmd = "gh api -X GET repos/84codes/api/pulls -f state=open"
+        self.assertEqual(hook.evaluate(bash(cmd), ORG_ONLY), [])
+        self.assertEqual(hook.evaluate(bash("gh api repos/84codes/api/pulls"), ORG_ONLY), [])
+
     def test_api_comment_is_ignored(self):
         cmd = "gh api repos/84codes/api/pulls/12/comments -f body='nit'"
         self.assertEqual(hook.evaluate(bash(cmd), ORG_ONLY), [])
@@ -260,6 +269,15 @@ class McpTools(unittest.TestCase):
             "tool_input": {"owner": "84codes", "repo": "api", "title": "t"},
         }
         self.assertEqual(hook.evaluate(payload, ORG_ONLY), [])
+
+
+class LookupBudget(unittest.TestCase):
+    def test_spent_budget_fails_closed_without_calling_gh(self):
+        with (
+            unittest.mock.patch.object(hook, "DEADLINE", 0.0),
+            self.assertRaises(hook.TemplateLookupError),
+        ):
+            hook.gh_api("repos/84codes/api/contents/.github")
 
 
 class Script(unittest.TestCase):
