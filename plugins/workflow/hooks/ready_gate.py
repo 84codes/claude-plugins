@@ -33,7 +33,8 @@ def pr_selector(seg: list[str]) -> str | None:
 def review_state(repo: common.Repo, selector: str | None, directory: str) -> tuple[str, str]:
     """Return (head commit, state of claude-review/local on it, or "missing")."""
     slug = "/".join(repo)
-    view = ["gh", "pr", "view", *([selector] if selector else []), "-R", slug]
+    # gh refuses --repo without a PR argument, so a bare `gh pr ready` uses the checkout's branch.
+    view = ["gh", "pr", "view", *([selector, "-R", slug] if selector else [])]
     sha = common.run([*view, "--json", "headRefOid", "--jq", ".headRefOid"], directory)
     jq = f'[.statuses[] | select(.context == "{common.STATUS_CONTEXT}") | .state][0] // "missing"'
     state = common.run(["gh", "api", f"repos/{slug}/commits/{sha}/status", "--jq", jq], directory)
@@ -47,7 +48,7 @@ def check(seg: list[str], directory: str) -> str | None:
         return None
     if ready and common.has_flag(seg, ("--undo",)):
         return None
-    if create and common.has_flag(seg, DRAFT_FLAGS):
+    if create and any(arg in DRAFT_FLAGS for arg in seg):
         return None
     repo = common.target_repo(seg, directory)
     if not common.is_listed(repo):

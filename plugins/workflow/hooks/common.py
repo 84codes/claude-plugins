@@ -60,7 +60,8 @@ def remote_repo(directory: str) -> Repo | None:
             text=True,
         )
         if proc.returncode == 0:
-            return parse_slug(re.sub(r"^.*github\.com[:/]", "", proc.stdout.strip()))
+            # The last 2 path parts, so an SSH host alias such as github-work: also works.
+            return parse_slug(re.split(r"[:/]", proc.stdout.strip(), maxsplit=1)[-1])
     return None
 
 

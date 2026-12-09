@@ -58,6 +58,10 @@ class FakeGh:
         if self.error:
             raise common.GhError(self.error)
         if cmd[1:3] == ["pr", "view"]:
+            args = cmd[3 : cmd.index("--json")]
+            positional = [a for i, a in enumerate(args) if a != "-R" and args[i - 1] != "-R"]
+            if "-R" in args and not positional:
+                raise common.GhError("argument required when using the --repo flag")
             return self.sha
         return self.state
 
@@ -86,6 +90,11 @@ class TestCommon(unittest.TestCase):
             f.write("# comment\n84Codes/Machines  # pilot\n\n")
             f.flush()
             self.assertEqual(common.listed_repos(Path(f.name)), {("84codes", "machines")})
+
+    def test_remote_with_ssh_host_alias(self):
+        tmp, path = make_repo("git@github-work:84codes/Machines.git")
+        self.addCleanup(tmp.cleanup)
+        self.assertEqual(common.remote_repo(str(path)), ("84codes", "machines"))
 
     def test_pr_url(self):
         found = common.pr_url("Created https://github.com/84codes/machines/pull/12\n")
@@ -119,6 +128,14 @@ class TestReadyGate(RepoTest):
         reasons = ready_gate.evaluate(bash("gh pr ready", self.repo()))
         self.assertIn("abc1234", reasons[0])
         self.assertIn("workflow:review", reasons[0])
+
+    def test_bare_ready_on_reviewed_branch_passes(self):
+        self.fake_gh(state="success")
+        self.assertEqual(ready_gate.evaluate(bash("gh pr ready", self.repo())), [])
+
+    def test_draft_false_is_not_a_draft(self):
+        reasons = ready_gate.evaluate(bash("gh pr create --draft=false", self.repo()))
+        self.assertEqual(len(reasons), 1)
 
     def test_ready_undo_passes(self):
         fake = self.fake_gh(state="missing")

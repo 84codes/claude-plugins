@@ -61,7 +61,7 @@ Do this step only when all of these are true:
 
 Then:
 
-1. Commit the fixes. Push the branch.
+1. Run `git reset -q`. It removes the intent-to-add entries that `git add -N .` made, and keeps the file contents. Stage by path the files in round 1's `git status --short` and the files that the fixes made. Do not stage a stray file that the change did not make. Commit them. Push the branch.
 2. Run `python3 <this skill's base directory>/mark_reviewed.py --rounds <N> --fixed <number of fixed Important findings>`. The script sets the `claude-review/local` status on the head commit. It refuses when the working tree has uncommitted changes, or when the head commit is not pushed.
 
 A push after this step needs a new review, because the status is on the old head commit.

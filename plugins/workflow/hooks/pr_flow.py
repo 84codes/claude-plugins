@@ -32,7 +32,7 @@ def created_draft(payload: dict) -> tuple[common.Repo, str, str] | None:
     drafts = [
         seg
         for seg, _ in common.segments(command, cwd)
-        if common.gh_pr(seg, "create") and common.has_flag(seg, DRAFT_FLAGS)
+        if common.gh_pr(seg, "create") and any(arg in DRAFT_FLAGS for arg in seg)
     ]
     if not drafts:
         return None
