@@ -10,7 +10,7 @@ The hook runs before these tool calls:
 - `gh api` calls that write `body` to `repos/<owner>/<repo>/pulls` or `pulls/<number>`
 - MCP tools whose name ends in `create_pull_request` or `update_pull_request`
 
-The hook checks repositories owned by the orgs in the 84codes GitHub enterprise: `84codes`, `84ops`, `cloudamqp`, `CloudKarafka`, `CloudMQTT`, `ElephantSQL` and `lavinmq`. It uses the first template it finds in this order:
+The hook checks repositories owned by the active orgs in the 84codes GitHub enterprise: `84codes`, `84ops`, `cloudamqp` and `lavinmq`. To add an org, add it to `OWNERS` in `hooks/check_pr_body.py`. It uses the first template it finds in this order:
 
 1. The repository's own `pull_request_template.md` in `.github/`, the root, or `docs/`.
 2. The default in the org's own `.github` repository.

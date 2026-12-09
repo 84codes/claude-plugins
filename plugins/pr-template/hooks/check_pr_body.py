@@ -18,8 +18,8 @@ import urllib.request
 from pathlib import Path
 from typing import Callable, Optional
 
-# The orgs in the 84codes GitHub enterprise, in lower case.
-OWNERS = {"84codes", "84ops", "cloudamqp", "cloudkarafka", "cloudmqtt", "elephantsql", "lavinmq"}
+# The active (not archived) orgs in the 84codes GitHub enterprise, in lower case.
+OWNERS = {"84codes", "84ops", "cloudamqp", "lavinmq"}
 ORG_TEMPLATE_REPO = ".github"
 ENTERPRISE_DEFAULT_OWNER = "84codes"
 TEMPLATE_DIRS = (".github", "", "docs")
