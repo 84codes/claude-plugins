@@ -89,6 +89,15 @@ class GhPrCreate(unittest.TestCase):
             Path(tmp, "body.md").write_text("## Summary\nstuff")
             self.assertTrue(hook.evaluate(bash(cmd, cwd=tmp), ORG_ONLY))
 
+    def test_body_file_from_shell_variable_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "body.md").write_text(GOOD_BODY)
+            for cmd in (
+                f"F={tmp}/body.md; gh pr create -R 84codes/api -t t --body-file $F",
+                f'F={tmp}/body.md && gh pr create -R 84codes/api --body-file "${{F}}"',
+            ):
+                self.assertEqual(hook.evaluate(bash(cmd), ORG_ONLY), [], cmd)
+
     def test_chained_command_is_checked(self):
         cmd = "git push -u origin HEAD && gh pr create -R 84codes/api --body 'short'"
         self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))

@@ -311,15 +311,27 @@ def gh_api_call(seg: list[str], command: str, cwd: str, env: dict) -> Call | Non
     return Call(command + "\n" + extra, slug)
 
 
+def expand(token: str, variables: dict) -> str:
+    """Expand $NAME and ${NAME} that the command or the environment defines. Leave others."""
+
+    def value(match: re.Match) -> str:
+        name = match.group(1) or match.group(2)
+        return variables.get(name, os.environ.get(name, match.group(0)))
+
+    return re.sub(r"\$\{(\w+)\}|\$(\w+)", value, token)
+
+
 def bash_calls(command: str, cwd: str) -> list[Call]:
-    calls, directory = [], cwd
+    calls, directory, variables = [], cwd, {}
     for seg in segments(command):
         env = {}
         while seg and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", seg[0]):
             name, _, value = seg.pop(0).partition("=")
-            env[name] = value
+            env[name] = expand(value, variables)
         if not seg:
+            variables.update(env)
             continue
+        seg = [expand(tok, {**variables, **env}) for tok in seg]
         if seg[0] == "cd" and len(seg) > 1:
             directory = str(Path(directory) / Path(seg[1]).expanduser())
             continue
