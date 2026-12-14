@@ -61,7 +61,7 @@ class FakeGh:
         positional = [a for i, a in enumerate(args) if a != "-R" and args[i - 1] != "-R"]
         if "-R" in args and not positional:
             raise common.GhError("argument required when using the --repo flag")
-        return self.sha
+        return f"{self.sha} 5 https://github.com/84codes/machines/pull/5"
 
 
 class RepoTest(unittest.TestCase):
@@ -117,8 +117,9 @@ class TestReadyCheck(RepoTest):
         texts = ready_check.evaluate(bash("gh pr create --fill", self.repo(), self.URL))
         self.assertIn("--draft", texts[0])
         self.assertIn("workflow:review", texts[0])
-        self.assertIn("gh pr ready 7 -R 84codes/machines --undo", texts[0])
-        self.assertIn("Copilot", texts[0])
+        self.assertIn("gh pr ready https://github.com/84codes/machines/pull/7 --undo", texts[0])
+        self.assertIn("gh api repos/84codes/machines/pulls/7/comments", texts[0])
+        self.assertNotIn("<", texts[0])
 
     def test_failed_or_draft_create_says_nothing(self):
         cwd = self.repo()
@@ -139,12 +140,13 @@ class TestReadyCheck(RepoTest):
         texts = ready_check.evaluate(bash("gh pr ready 5", self.marked_repo("other")))
         self.assertIn("abc1234", texts[0])
         self.assertIn("workflow:review", texts[0])
-        self.assertIn("gh pr ready 5 -R 84codes/machines --undo", texts[0])
+        self.assertIn("gh pr ready https://github.com/84codes/machines/pull/5 --undo", texts[0])
+        self.assertIn("gh pr view https://github.com/84codes/machines/pull/5 --json", texts[0])
 
     def test_bare_ready_uses_the_branch(self):
         self.fake_gh()
         texts = ready_check.evaluate(bash("gh pr ready", self.repo()))
-        self.assertIn("`gh pr ready --undo`", texts[0])
+        self.assertIn("pulls/5/comments", texts[0])
 
     def test_draft_false_is_not_a_draft(self):
         texts = ready_check.evaluate(bash("gh pr create --draft=false", self.repo(), self.URL))

@@ -18,14 +18,16 @@ import common
 DRAFT_FLAGS = ("-d", "--draft")
 VALUE_FLAGS = ("-R", "--repo")
 
-COPILOT_STEPS = """Copilot now reviews {pr}. Handle its review before you say that the PR is done:
-1. Read the Copilot reviews on the head commit with `gh pr view <PR> --json reviews`. Copilot \
-can finish while you do other work. If no Copilot review is on the head commit yet, wait for it, \
-for example with `gh event listen --resource <PR URL> --event \
-com.github.pull_request.review.submitted.v1 --timeout 30m`. That command misses a review that \
-arrives before it starts, so run it in the background and then read the reviews again.
-2. Read each Copilot comment. Fix a finding when you can show the bug: a failing test, or a \
-path from a real caller to the bad line. Else decline it.
+COPILOT_STEPS = """Copilot now reviews {url}. Handle its review before you say that the PR is \
+done:
+1. Read the reviews with `gh pr view {url} --json reviews`. Copilot can finish while you do \
+other work. If no Copilot review is on the head commit yet, wait for it, for example with \
+`gh event listen --resource {url} --event com.github.pull_request.review.submitted.v1 \
+--timeout 30m`. That command misses a review that arrives before it starts, so run it in the \
+background and then read the reviews again.
+2. Read the line comments of that review with `gh api repos/{slug}/pulls/{number}/comments`. \
+They hold the findings. Fix a finding when you can show the bug: a failing test, or a path from \
+a real caller to the bad line. Else decline it.
 3. Reply to each thread with the fix or with the reason that you declined it. Then resolve it.
 4. When Copilot reviews the new head commit after a push, do it again. Stop when the latest \
 Copilot review on the head commit has no open findings.
@@ -46,10 +48,15 @@ def pr_selector(seg: list[str]) -> str | None:
     return None
 
 
-def head_commit(repo: common.Repo, selector: str | None, directory: str) -> str:
+def pr_info(repo: common.Repo, selector: str | None, directory: str) -> tuple[str, str, str]:
+    """Return (head commit, number, URL) of the PR."""
     # gh refuses --repo without a PR argument, so a bare `gh pr ready` uses the checkout's branch.
     view = ["gh", "pr", "view", *([selector, "-R", "/".join(repo)] if selector else [])]
-    return common.run([*view, "--json", "headRefOid", "--jq", ".headRefOid"], directory)
+    jq = '"\\(.headRefOid) \\(.number) \\(.url)"'
+    sha, number, url = common.run(
+        [*view, "--json", "headRefOid,number,url", "--jq", jq], directory
+    ).split()
+    return sha, number, url
 
 
 def check(seg: list[str], directory: str, output: str) -> str | None:
@@ -69,20 +76,18 @@ def check(seg: list[str], directory: str, output: str) -> str | None:
         created = common.pr_url(output)
         if created is None:
             return None
-        pr = f"https://github.com/{slug}/pull/{created[1]}"
-        undo = f"gh pr ready {created[1]} -R {slug} --undo"
-        review = f"{pr} opened ready, not as a draft, so the workflow review did not run."
+        number = created[1]
+        url = f"https://github.com/{slug}/pull/{number}"
+        review = f"{url} opened ready, not as a draft, so the workflow review did not run."
     else:
-        selector = pr_selector(seg)
-        pr = f"{slug} PR {selector}" if selector else f"the {slug} PR of this branch"
-        undo = f"gh pr ready {selector} -R {slug} --undo" if selector else "gh pr ready --undo"
-        sha = head_commit(repo, selector, directory)
+        sha, number, url = pr_info(repo, pr_selector(seg), directory)
         review = None
         if sha not in common.reviewed(directory):
             review = (
-                f"{pr} went ready, but the workflow review did not mark its head commit {sha[:7]}."
+                f"{url} went ready, but the workflow review did not mark its head commit {sha[:7]}."
             )
-    steps = COPILOT_STEPS.format(pr=pr)
+    steps = COPILOT_STEPS.format(url=url, slug=slug, number=number)
+    undo = f"gh pr ready {url} --undo"
     if review is None:
         return steps
     return (
@@ -112,7 +117,9 @@ def main() -> int:
     try:
         texts = evaluate(payload)
     except (common.GhError, OSError) as err:
-        texts = [f"The workflow ready check could not read the review marker: {err}"]
+        texts = [
+            f"The workflow ready check could not look up the PR or read the review marker: {err}"
+        ]
     if texts:
         context = "\n".join(texts)
         output = {
