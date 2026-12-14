@@ -1,0 +1,44 @@
+# Runs cloud-environment/setup.sh in an Ubuntu 24.04 container, the base of the Claude Code
+# cloud image. The cloud environment runs the script from main, so a broken script on main
+# breaks the setup of every new session.
+name: Cloud environment
+
+on:
+  pull_request:
+    paths:
+      - cloud-environment/**
+      - .github/workflows/cloud-environment.yml
+  push:
+    branches: [main]
+    paths:
+      - cloud-environment/**
+      - .github/workflows/cloud-environment.yml
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint the script
+        run: shellcheck cloud-environment/setup.sh
+
+      - name: Run the script and check the Ruby selection
+        run: |
+          docker run --rm -v "$PWD/cloud-environment:/ce:ro" ubuntu:24.04 bash -euo pipefail -c '
+            apt-get update -qq
+            apt-get install -y -qq curl ca-certificates gnupg systemd >/dev/null
+            start=$(date +%s)
+            bash /ce/setup.sh
+            echo "Setup took $(( $(date +%s) - start )) seconds"
+            export BASH_ENV=/etc/profile.d/mise.sh
+            mkdir -p /project && cd /project && echo 3.4.12 > .ruby-version
+            bash -c "test \"\$(command -v ruby)\" = /opt/mise/shims/ruby"
+            bash -c "ruby -e \"exit(RUBY_VERSION == %q(3.4.12))\""
+          '
