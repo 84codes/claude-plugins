@@ -30,7 +30,7 @@ The image has no Ruby 3.4 or 4.0, no Crystal and no message broker. Without this
 | hadolint | Lint for Dockerfiles. |
 | ast-grep, fd | Code search tools. |
 
-The script stops LavinMQ and RabbitMQ and disables their services, because both use the AMQP port 5672. Claude starts the broker that a test needs.
+The script stops LavinMQ and RabbitMQ and disables their services, because both use the AMQP port 5672. Claude starts the broker that a test needs: `service rabbitmq-server start`, or `lavinmq &` for LavinMQ, which has no init script in the sandbox. The sandbox has no IPv6, so the script makes LavinMQ listen on 127.0.0.1.
 
 A tool that only 1 or 2 repositories need does not go in this script, for example .NET or Terraform. Install it in a [SessionStart hook](https://code.claude.com/docs/en/cloud-environments.md#setup-scripts-vs-sessionstart-hooks) of that repository.
 
@@ -42,7 +42,7 @@ A tool that only 1 or 2 repositories need does not go in this script, for exampl
 
 A folder's `.ruby-version` file selects its Ruby. If that Ruby is not installed, the mise shim installs a prebuilt build the first time a command runs `ruby`, which takes about 10 seconds. The installed Ruby stays only for that session. Add a Ruby version to `setup.sh` when many repositories use it.
 
-The environment variable `BASH_ENV` puts the shims first on `PATH`. The environment variables of a cloud environment cannot expand `$PATH`. So the script writes the change to `/etc/profile.d/mise.sh`, and bash reads the file that `BASH_ENV` names before each non-interactive command.
+The environment variable `CLAUDE_ENV_FILE` puts the shims first on `PATH`. The environment variables of a cloud environment cannot expand `$PATH`. So the script writes the change to `/etc/profile.d/mise.sh`, and Claude Code runs the file that `CLAUDE_ENV_FILE` names before each Bash command. Commands that those commands start get the same `PATH`. `BASH_ENV` does not work for this: the shell of the Bash tool does not read it.
 
 ## The 5-minute cache limit
 
@@ -60,10 +60,10 @@ Only an organization Owner can make an organization environment.
 
 1. In Claude Code on claude.ai, make a new cloud environment or edit one.
 2. Set **Network access** to **Full**.
-3. Add this line to **Environment variables**. It makes each shell that Claude starts read `/etc/profile.d/mise.sh`, which puts the mise shims first on `PATH`:
+3. Add this line to **Environment variables**. It makes Claude Code run `/etc/profile.d/mise.sh` before each Bash command, which puts the mise shims first on `PATH`:
 
    ```text
-   BASH_ENV=/etc/profile.d/mise.sh
+   CLAUDE_ENV_FILE=/etc/profile.d/mise.sh
    ```
 
 4. Paste this text into the **Setup script** field:
