@@ -23,7 +23,7 @@ The image has no Ruby 3.4 or 4.0, no Crystal and no message broker. Without this
 | [mise](https://mise.jdx.dev), with Ruby 3.4.13, 3.4.12 and 4.0.10 | Most of our Ruby repositories pin one of these versions. |
 | Crystal | The Crystal repositories need it for builds and specs. |
 | LavinMQ | Many repositories start LavinMQ in their tests. It installs from apt in a few seconds. |
-| RabbitMQ | The AMQP client libraries also test against RabbitMQ. |
+| RabbitMQ, from the apt repositories of the RabbitMQ team | The AMQP client libraries also test against RabbitMQ. Ubuntu 24.04 has only RabbitMQ 3.12, and the RabbitMQ team has the current release and the Erlang that it needs. |
 | -dev libraries, such as libpq, liblz4 and libyaml | Gems and Crystal shards with native extensions need them. |
 | actionlint, zizmor | Lint for GitHub Actions workflows. |
 | shellcheck, shfmt | Lint for shell scripts. |

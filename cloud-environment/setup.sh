@@ -41,6 +41,24 @@ for entry in 84codes/crystal cloudamqp/lavinmq; do
     "$keyring" "$entry" >"/etc/apt/sources.list.d/84codes-$name.list"
 done
 
+# Ubuntu 24.04 has only RabbitMQ 3.12. The RabbitMQ team's repositories have the
+# current RabbitMQ and the Erlang that it needs.
+rabbitmq_keyring=/usr/share/keyrings/com.rabbitmq.team.gpg
+download https://keys.openpgp.org/vks/v1/by-fingerprint/0A9AF2115F4687BD29803A206B73A36E6026DFCA \
+  --output "$setup_tmp/rabbitmq.asc"
+gpg --batch --yes --dearmor --output "$rabbitmq_keyring" "$setup_tmp/rabbitmq.asc"
+chmod 644 "$rabbitmq_keyring"
+for repo in rabbitmq-erlang rabbitmq-server; do
+  printf 'deb [arch=amd64 signed-by=%s] https://deb1.rabbitmq.com/%s/ubuntu/noble noble main\n' \
+    "$rabbitmq_keyring" "$repo"
+done >/etc/apt/sources.list.d/rabbitmq.list
+# Without this pin, apt can mix Erlang packages from Ubuntu and from the RabbitMQ team.
+cat >/etc/apt/preferences.d/rabbitmq <<'PIN'
+Package: erlang* rabbitmq-server
+Pin: release o=RabbitMQ
+Pin-Priority: 1001
+PIN
+
 printf 'at=info event=install_packages\n'
 # The image already has Node 22, PostgreSQL 16, Redis, Docker, git, jq and ripgrep.
 # The -dev packages are for gems and Crystal shards with native extensions.
@@ -49,7 +67,10 @@ apt-get update -qq
 apt-get -o Dpkg::Options::=--force-confold install -y --no-install-recommends \
   build-essential crystal lavinmq libcurl4-openssl-dev libffi-dev libgmp-dev \
   liblz4-dev libpq-dev libreadline-dev libsqlite3-dev libssl-dev libxml2-dev \
-  libyaml-dev pkg-config rabbitmq-server zlib1g-dev
+  libyaml-dev pkg-config rabbitmq-server zlib1g-dev erlang-base erlang-asn1 erlang-crypto \
+  erlang-eldap erlang-ftp erlang-inets erlang-mnesia erlang-os-mon erlang-parsetools \
+  erlang-public-key erlang-runtime-tools erlang-snmp erlang-ssl erlang-syntax-tools \
+  erlang-tftp erlang-tools erlang-xmerl
 
 # LavinMQ and RabbitMQ use the same AMQP port. Claude starts the one that a test needs.
 for service in lavinmq rabbitmq-server; do
