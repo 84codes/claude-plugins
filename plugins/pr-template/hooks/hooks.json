@@ -1,7 +1,7 @@
 {
-  "description": "Blocks a pull request create or edit in a repository of an org in the 84codes GitHub enterprise when the body does not follow the PR template. The template is the repository's own, else the org's .github default, else the one in 84codes/.github. Checks gh pr create, gh pr edit, gh api calls to the pulls endpoint, and MCP tools that create or update a pull request. At startup, resume, /clear and after compaction, adds the PR description rules in pr-descriptions.md to the context.",
+  "description": "After a pull request create or edit in a repository of an org in the 84codes GitHub enterprise, tells Claude to fix the body when it does not follow the PR template. The template is the repository's own, else the org's .github default, else the one in 84codes/.github. Checks gh pr create, gh pr edit, gh api calls to the pulls endpoint, and MCP tools that create or update a pull request. The check runs after the call, so it does not stop /steward from starting. At startup, resume, /clear and after compaction, adds the PR description rules in pr-descriptions.md to the context.",
   "hooks": {
-    "PreToolUse": [
+    "PostToolUse": [
       {
         "matcher": "Bash",
         "hooks": [

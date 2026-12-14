@@ -1,10 +1,10 @@
 # pr-template
 
-A Claude Code hook that blocks a pull request in an 84codes enterprise repository when its body does not follow the PR template.
+A Claude Code hook that checks the body of a pull request in an 84codes enterprise repository. When the body does not follow the PR template, the hook tells Claude to fix it.
 
 ## What it checks
 
-The hook runs before these tool calls:
+The hook runs after these tool calls:
 
 - `gh pr create` and `gh pr edit` with a body (`--body`, `--body-file`, or no body flag on create)
 - `gh api` calls that write `body` to `repos/<owner>/<repo>/pulls` or `pulls/<number>`
@@ -16,15 +16,17 @@ The hook checks repositories owned by the active orgs in the 84codes GitHub ente
 2. The default in the org's own `.github` repository.
 3. The default in `84codes/.github`. GitHub does not apply this one to other orgs, but the hook does, so all orgs use one template.
 
-The hook reads the repository's template from the local checkout when the session runs in one, else from the default branch with `gh api`. It reads the org defaults from `raw.githubusercontent.com` without credentials, and uses `gh api` only when that host is not reachable. The hook blocks the call when one of these is true:
+The hook reads the repository's template from the local checkout when the session runs in one, else from the default branch with `gh api`. It reads the org defaults from `raw.githubusercontent.com` without credentials, and uses `gh api` only when that host is not reachable. The hook reports a problem when one of these is true:
 
 - The body does not contain a heading from the template.
 - The body still contains italic guidance text from the template.
 - The body still contains the template's HTML comment.
 
-Claude reads the block message, rewrites the body, and tries again. The hook ignores other owners, `gh pr create --web`, and repositories with no template.
+Claude reads the message and fixes the body with `gh pr edit`. That edit runs the check again. The hook ignores other owners, `gh pr create --web`, and repositories with no template.
 
-If the template lookup fails for a reason other than "not found", the hook blocks the call and shows the `gh` error.
+If the template lookup fails for a reason other than "not found", the hook shows the `gh` error to Claude.
+
+The check runs after the call, so a body that does not follow the template is on GitHub until Claude fixes it. The org settings enable the plugin for every session, so the check does not need to stop the call. A PreToolUse hook on shell commands also stops `/steward` from starting.
 
 ## PR description rules
 

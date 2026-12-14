@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""PreToolUse hook: block pull request bodies that skip the repository's PR template.
+"""PostToolUse hook: tell Claude to fix a pull request body that skips the PR template.
 
-Exit 0 lets the tool call run. Exit 2 blocks it, and Claude reads stderr.
+The hook runs after the tool call. A PreToolUse hook on Bash stops /steward from starting.
+Exit 0 says nothing. Exit 2 shows stderr to Claude.
 """
 
 from __future__ import annotations
@@ -375,7 +376,7 @@ def find_calls(payload: dict) -> list[Call]:
 
 
 def evaluate(payload: dict, fetch: Fetch = fetch_template) -> list[str]:
-    """Return the reasons to block the tool call, or an empty list to let it run."""
+    """Return the problems with the pull request bodies in the tool call, or an empty list."""
     reasons = []
     for call in find_calls(payload):
         if call.repo is None or call.repo[0].lower() not in OWNERS:
@@ -400,11 +401,12 @@ def main() -> int:
     if not reasons:
         return 0
     print(
-        "Blocked: the pull request body does not follow the repository's PR template.\n"
+        "The pull request body does not follow the repository's PR template.\n"
         + "\n".join(reasons)
-        + "\nUse the repository's pull_request_template.md, else the default in the org's "
-        ".github repository, else the one in 84codes/.github. Keep every heading, replace "
-        "the italic guidance and the HTML comment with your answers, and try again.",
+        + "\nThe call ran. Fix the body now with gh pr edit --body. Use the repository's "
+        "pull_request_template.md, else the default in the org's .github repository, else "
+        "the one in 84codes/.github. Keep every heading, and replace the italic guidance and "
+        "the HTML comment with your answers.",
         file=sys.stderr,
     )
     return 2
