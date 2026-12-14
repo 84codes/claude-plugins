@@ -1,6 +1,6 @@
 # workflow
 
-The 84codes pull request workflow for Claude Code. It gives each session the same steps before a pull request goes ready. Claude runs the tests and the linters, and 1 clean-context agent reviews the change. Claude fixes the findings that have evidence. A check warns Claude when a pull request goes ready without that review. The check does not block yet.
+The 84codes pull request workflow for Claude Code. It gives each session the same steps before a pull request goes ready. Claude runs the tests and the linters, and 1 clean-context agent reviews the change. Claude fixes the findings that have evidence. A check tells Claude to run that review when a pull request goes ready without it. After a pull request goes ready, the plugin tells Claude to handle the Copilot review.
 
 The plugin acts only in repositories of the orgs in the 84codes GitHub enterprise: `84codes`, `84ops`, `cloudamqp` and `lavinmq`. In other repositories it does nothing. To add an org, add it to `OWNERS` in [common.py](hooks/common.py).
 
@@ -9,9 +9,9 @@ The plugin acts only in repositories of the orgs in the 84codes GitHub enterpris
 | Piece | When | What it does |
 | --- | --- | --- |
 | [session_rules.py](hooks/session_rules.py) | Session start, resume, `/clear`, compaction | Adds [the org rules](rules/org.md) to the context. Adds the rules for each language that the repository uses: Ruby (`Gemfile`), Crystal (`shard.yml`), Node (`package.json`). |
-| [ready_check.py](hooks/ready_check.py) | Before a Bash call | Warns Claude when `gh pr create` has no `--draft`, or when `gh pr ready` runs on a head commit without a successful `claude-review/local` status. The command runs. |
+| [ready_check.py](hooks/ready_check.py) | After a Bash call | After a pull request goes ready (`gh pr ready`, or `gh pr create` without `--draft`), tells Claude to wait for the Copilot review and handle its findings. When the review marker does not list the head commit, it also tells Claude to run the `workflow:review` skill now. |
 | [pr_flow.py](hooks/pr_flow.py) | After a Bash call | After `gh pr create --draft` opens a pull request, tells Claude to run the `workflow:review` skill and then mark the pull request ready. |
-| [review skill](skills/review/SKILL.md) | `/workflow:review`, or when `pr_flow.py` starts it | Runs the tests and the linters. Starts 1 fresh agent that reviews the diff against `REVIEW.md` and `CLAUDE.md`. Fixes only Important findings with evidence, for at most 3 rounds. Then pushes and marks the head commit with [mark_reviewed.py](skills/review/mark_reviewed.py). |
+| [review skill](skills/review/SKILL.md) | `/workflow:review`, or when `pr_flow.py` starts it | Runs the tests and the linters. Starts 1 fresh agent that reviews the diff against `REVIEW.md` and `CLAUDE.md`. Fixes only Important findings with evidence, for at most 3 rounds. Then pushes and adds the head commit to the review marker with [mark_reviewed.py](skills/review/mark_reviewed.py). |
 
 The PR template check is in the separate [pr-template](../pr-template) plugin. Enable both.
 
@@ -19,13 +19,16 @@ The PR template check is in the separate [pr-template](../pr-template) plugin. E
 
 1. Claude opens the pull request as a draft. For a pull request that is not a draft, the check tells Claude to run the review.
 2. The `pr_flow.py` hook tells Claude to run `workflow:review`.
-3. The review fixes what it can, pushes, and sets `claude-review/local` on the head commit.
-4. Claude runs `gh pr ready`. The check reads the status, and the pull request goes ready.
-5. Copilot reviews the pull request on GitHub, and Claude Approvals decides if a human must approve.
+3. The review fixes what it can, pushes, and adds the head commit to the review marker.
+4. Claude runs `gh pr ready`, and the pull request goes ready. The check reads the marker.
+5. Copilot reviews the pull request on GitHub. Claude waits for that review, fixes the findings that have evidence, and replies to the others with the reason. A fix in this step does not need a new workflow review.
+6. Claude Approvals decides if a human must approve.
 
 A push after the review moves the head commit, so the check asks for a new review. The check sees only Claude Code sessions.
 
-The check does not block yet. When the work group agrees that the review works, a later change makes the check block.
+The review marker is the file `claude-review` in the repository's git directory, for example `.git/claude-review`. All git worktrees of the repository share it. It is local, so marking a commit makes no GitHub call. `/ship` blocks other GitHub calls while it watches a pull request.
+
+All checks run after the call and never block it. `/steward` does not start when a plugin has a PreToolUse hook on shell commands. The org settings enable the plugin for every session, so a warning is enough.
 
 ## Repository rules
 
@@ -60,7 +63,7 @@ An admin sets these keys in the server-managed settings on claude.ai. The settin
 
 - `python3` 3.9 or later (standard library only)
 - `git`
-- `gh`, signed in, with write access to the repository (to set the commit status)
+- `gh`, signed in
 
 ## Tests
 

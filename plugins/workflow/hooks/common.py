@@ -8,7 +8,9 @@ import subprocess
 from pathlib import Path
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
-STATUS_CONTEXT = "claude-review/local"
+# The review marker is a file in the git directory, so marking a commit needs no GitHub call.
+# /ship blocks GitHub calls other than its own while it watches a PR.
+MARKER_NAME = "claude-review"
 # The active (not archived) orgs in the 84codes GitHub enterprise, in lower case.
 OWNERS = {"84codes", "84ops", "cloudamqp", "lavinmq"}
 
@@ -118,3 +120,23 @@ def target_repo(seg: list[str], directory: str) -> Repo | None:
         if found:
             return found[0]
     return remote_repo(directory)
+
+
+def marker_path(directory: str) -> Path:
+    """The review marker file of the repository, shared by all its git worktrees."""
+    return Path(directory) / run(["git", "rev-parse", "--git-common-dir"], directory) / MARKER_NAME
+
+
+def reviewed(directory: str) -> set[str]:
+    """The commits that the workflow review marked in this checkout."""
+    path = marker_path(directory)
+    if not path.is_file():
+        return set()
+    return {line.split()[0] for line in path.read_text().splitlines() if line.strip()}
+
+
+def mark(directory: str, sha: str, note: str) -> Path:
+    path = marker_path(directory)
+    with path.open("a") as marker:
+        marker.write(f"{sha} {note}\n")
+    return path
