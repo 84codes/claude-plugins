@@ -122,6 +122,13 @@ def target_repo(seg: list[str], directory: str) -> Repo | None:
     return remote_repo(directory)
 
 
+def git_checkout(directory: str) -> bool:
+    proc = subprocess.run(
+        ["git", "-C", directory, "rev-parse", "--git-dir"], capture_output=True, text=True
+    )
+    return proc.returncode == 0
+
+
 def marker_path(directory: str) -> Path:
     """The review marker file of the repository, shared by all its git worktrees."""
     return Path(directory) / run(["git", "rev-parse", "--git-common-dir"], directory) / MARKER_NAME
@@ -129,6 +136,9 @@ def marker_path(directory: str) -> Path:
 
 def reviewed(directory: str) -> set[str]:
     """The commits that the workflow review marked in this checkout."""
+    if not Path(directory).is_dir() or not git_checkout(directory):
+        # A PR given by URL can go ready from any directory. No checkout means no review mark.
+        return set()
     path = marker_path(directory)
     if not path.is_file():
         return set()

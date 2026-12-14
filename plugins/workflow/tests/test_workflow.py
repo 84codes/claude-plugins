@@ -171,6 +171,14 @@ class TestReadyCheck(RepoTest):
             self.assertEqual(len(ready_check.evaluate(bash(cmd, cwd))), 1, cmd)
         self.assertEqual(ready_check.evaluate(bash("gh pr ready 5 -R someone/other", cwd)), [])
 
+    def test_ready_by_url_outside_a_checkout_asks_for_review(self):
+        self.fake_gh()
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = bash("gh pr ready https://github.com/84codes/machines/pull/5", tmp)
+            texts = ready_check.evaluate(payload)
+        self.assertIn("workflow:review", texts[0])
+        self.assertIn("Copilot", texts[0])
+
     def test_ready_after_cd_into_org_repo_is_checked(self):
         self.fake_gh()
         path = self.repo()
