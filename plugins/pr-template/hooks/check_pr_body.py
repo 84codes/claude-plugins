@@ -241,6 +241,11 @@ def read_file(path: str, cwd: str) -> str:
     return full.read_text() if full.is_file() else ""
 
 
+def gone(path: str | None, cwd: str) -> bool:
+    """True when a named body file is missing, for example because the command deleted it."""
+    return bool(path) and path != "-" and not (Path(cwd) / Path(path).expanduser()).is_file()
+
+
 class Call:
     """One pull request write found in a tool call."""
 
@@ -265,6 +270,8 @@ def gh_pr_call(seg: list[str], command: str, cwd: str, env: dict) -> Call | None
     body_file = flag_value(args, ("--body-file", "-F"))
     has_body = body_file is not None or flag_value(args, ("--body", "-b")) is not None
     if seg[2] == "edit" and not has_body:
+        return None
+    if gone(body_file, cwd):
         return None
     extra = read_file(body_file, cwd) if body_file and body_file != "-" else ""
     repo = parse_slug(flag_value(args, ("--repo", "-R"))) or pr_url_repo(args)
@@ -298,6 +305,9 @@ def gh_api_call(seg: list[str], command: str, cwd: str, env: dict) -> Call | Non
     creates = writes and not re.search(r"/pulls/\d+$", path)
     has_body = fields or (input_file is not None and has_body_key(input_file, cwd))
     if not creates and not has_body:
+        return None
+    body_files = [f[len("body=@") :] for f in fields if f.startswith("body=@")]
+    if any(gone(path, cwd) for path in [*body_files, input_file]):
         return None
     extra = ""
     for field in fields:
@@ -403,7 +413,8 @@ def main() -> int:
     print(
         "The pull request body does not follow the repository's PR template.\n"
         + "\n".join(reasons)
-        + "\nThe call ran. Fix the body now with gh pr edit --body. Use the repository's "
+        + "\nThe call ran. If it created or updated the PR, fix the body now with gh pr edit "
+        "<number or URL> --repo <owner>/<repo> --body. Use the repository's "
         "pull_request_template.md, else the default in the org's .github repository, else "
         "the one in 84codes/.github. Keep every heading, and replace the italic guidance and "
         "the HTML comment with your answers.",

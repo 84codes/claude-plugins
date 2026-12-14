@@ -22,7 +22,7 @@ The hook reads the repository's template from the local checkout when the sessio
 - The body still contains italic guidance text from the template.
 - The body still contains the template's HTML comment.
 
-Claude reads the message and fixes the body with `gh pr edit`. That edit runs the check again. The hook ignores other owners, `gh pr create --web`, and repositories with no template.
+Claude reads the message and fixes the body with `gh pr edit`. That edit runs the check again. The hook ignores other owners, `gh pr create --web`, and repositories with no template. It also skips a call when the body file is gone, for example when the same command deletes it.
 
 If the template lookup fails for a reason other than "not found", the hook shows the `gh` error to Claude.
 
