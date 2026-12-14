@@ -94,7 +94,8 @@ BUNDLE_GITHUB__COM=x-access-token:<token>
 ```
 
 - Make the token on a bot account that has only the Read role on the repositories of the private gems. All users of the environment can read its environment variables.
-- Use a classic personal access token if the bot is an outside collaborator. A fine-grained token cannot get to private repositories of an organization for an outside collaborator.
+- Use a classic personal access token with the `repo` scope if the bot is an outside collaborator. A fine-grained token cannot get to private repositories of an organization for an outside collaborator. The `repo` scope also gives write access, so the Read role of the bot sets the limit.
+- Bundler uses the token only for HTTPS sources. In the Gemfile, use `github:` or an `https://github.com/` URL. An SSH source such as `git@github.com:` fails.
 - A network secret cannot hold this token. Claude Code never adds a network secret to a request to GitHub.
 
 ## Update the toolchain
