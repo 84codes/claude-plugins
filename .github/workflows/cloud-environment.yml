@@ -29,16 +29,23 @@ jobs:
       - name: Lint the script
         run: shellcheck cloud-environment/setup.sh
 
-      - name: Run the script and check the Ruby selection
+      - name: Run the script and check Ruby and LavinMQ
         run: |
-          docker run --rm -v "$PWD/cloud-environment:/ce:ro" ubuntu:24.04 bash -euo pipefail -c '
+          # The cloud sandbox has no IPv6.
+          docker run --rm --sysctl net.ipv6.conf.all.disable_ipv6=1 \
+            -v "$PWD/cloud-environment:/ce:ro" ubuntu:24.04 bash -euo pipefail -c '
             apt-get update -qq
             apt-get install -y -qq curl ca-certificates gnupg systemd >/dev/null
             start=$(date +%s)
             bash /ce/setup.sh
             echo "Setup took $(( $(date +%s) - start )) seconds"
-            export BASH_ENV=/etc/profile.d/mise.sh
+            # Claude Code runs the file that CLAUDE_ENV_FILE names before each command.
+            source /etc/profile.d/mise.sh
             mkdir -p /project && cd /project && echo 3.4.12 > .ruby-version
-            bash -c "test \"\$(command -v ruby)\" = /opt/mise/shims/ruby"
-            bash -c "ruby -e \"exit(RUBY_VERSION == %q(3.4.12))\""
+            test "$(command -v ruby)" = /opt/mise/shims/ruby
+            ruby -e "exit(RUBY_VERSION == %q(3.4.12))"
+            # Installing systemd here leaves an invalid time zone. The cloud sandbox has a valid one.
+            TZ=UTC lavinmq --data-dir /tmp/lavinmq &
+            timeout 30 bash -c "until (echo > /dev/tcp/127.0.0.1/5672) 2>/dev/null; do sleep 1; done"
+            kill %1
           '

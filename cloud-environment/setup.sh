@@ -56,6 +56,8 @@ for service in lavinmq rabbitmq-server; do
   service "$service" stop || true
   systemctl disable "$service"
 done
+# The sandbox has no IPv6, and LavinMQ stops on startup when it cannot bind to "::".
+sed -i 's/^bind = ::$/bind = 127.0.0.1/' /etc/lavinmq/lavinmq.ini
 
 printf 'at=info event=install_mise\n'
 mise_url="https://github.com/jdx/mise/releases/download/v$mise_version"
@@ -83,8 +85,8 @@ shfmt = "3.15.0"
 zizmor = "1.33.1"
 TOML
 
-# BASH_ENV names this file, so that every non-interactive bash that Claude runs puts
-# the mise shims before the Rubies of the image. Login shells read it from profile.d.
+# CLAUDE_ENV_FILE names this file, so that Claude Code runs it before each Bash command.
+# It puts the mise shims before the Rubies of the image. Login shells also read it.
 cat >/etc/profile.d/mise.sh <<'SH'
 export MISE_DATA_DIR=/opt/mise
 case ":$PATH:" in
