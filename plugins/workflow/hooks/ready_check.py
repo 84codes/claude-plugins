@@ -25,12 +25,14 @@ other work. If no Copilot review is on the head commit yet, wait for it, for exa
 `gh event listen --resource {url} --event com.github.pull_request.review.submitted.v1 \
 --timeout 30m`. That command misses a review that arrives before it starts, so run it in the \
 background and then read the reviews again.
-2. Read the line comments of that review with `gh api repos/{slug}/pulls/{number}/comments`. \
-They hold the findings. Fix a finding when you can show the bug: a failing test, or a path from \
-a real caller to the bad line. Else decline it.
+2. Read the line comments of that review with \
+`gh api --paginate repos/{slug}/pulls/{number}/comments`. They hold the findings. Fix a finding \
+when you can show the bug: a failing test, or a path from a real caller to the bad line. Else \
+decline it.
 3. Reply to each thread with the fix or with the reason that you declined it. Then resolve it.
-4. When Copilot reviews the new head commit after a push, do it again. Stop when the latest \
-Copilot review on the head commit has no open findings.
+4. After a push, wait for Copilot to review the new head commit. If it does not start, ask \
+for it with `gh pr edit {url} --add-reviewer @copilot`. Handle that review the same way. Stop \
+when the latest Copilot review on the head commit has no open findings.
 A fix in this step does not need a new workflow review. If a /steward or /ship watch handles \
 this PR and includes Copilot, leave the review to the watch."""
 
@@ -48,15 +50,15 @@ def pr_selector(seg: list[str]) -> str | None:
     return None
 
 
-def pr_info(repo: common.Repo, selector: str | None, directory: str) -> tuple[str, str, str]:
-    """Return (head commit, number, URL) of the PR."""
+def pr_info(repo: common.Repo, selector: str | None, directory: str) -> tuple[str, str, str, bool]:
+    """Return (head commit, number, URL, is draft) of the PR."""
     # gh refuses --repo without a PR argument, so a bare `gh pr ready` uses the checkout's branch.
     view = ["gh", "pr", "view", *([selector, "-R", "/".join(repo)] if selector else [])]
-    jq = '"\\(.headRefOid) \\(.number) \\(.url)"'
-    sha, number, url = common.run(
-        [*view, "--json", "headRefOid,number,url", "--jq", jq], directory
+    jq = '"\\(.headRefOid) \\(.number) \\(.url) \\(.isDraft)"'
+    sha, number, url, draft = common.run(
+        [*view, "--json", "headRefOid,number,url,isDraft", "--jq", jq], directory
     ).split()
-    return sha, number, url
+    return sha, number, url, draft == "true"
 
 
 def check(seg: list[str], directory: str, output: str) -> str | None:
@@ -80,7 +82,10 @@ def check(seg: list[str], directory: str, output: str) -> str | None:
         url = f"https://github.com/{slug}/pull/{number}"
         review = f"{url} opened ready, not as a draft, so the workflow review did not run."
     else:
-        sha, number, url = pr_info(repo, pr_selector(seg), directory)
+        sha, number, url, draft = pr_info(repo, pr_selector(seg), directory)
+        if draft:
+            # The command did not make the PR ready, for example because gh failed.
+            return None
         review = None
         if sha not in common.reviewed(directory):
             review = (
