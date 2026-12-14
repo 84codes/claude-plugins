@@ -416,6 +416,13 @@ class Script(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
 
 
+class HookEvents(unittest.TestCase):
+    def test_no_pre_tool_use_hook(self):
+        # /steward does not start when a plugin has a PreToolUse hook on shell commands.
+        config = json.loads((HERE.parent / "hooks" / "hooks.json").read_text())
+        self.assertEqual(set(config["hooks"]), {"PostToolUse", "SessionStart"})
+
+
 class SessionStartRules(unittest.TestCase):
     def test_rules_are_printed_at_start_and_after_compaction(self):
         root = HERE.parent
