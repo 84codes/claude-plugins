@@ -66,7 +66,8 @@ Only an organization Owner can make an organization environment.
    CLAUDE_ENV_FILE=/etc/profile.d/mise.sh
    ```
 
-4. Paste this text into the **Setup script** field:
+4. For private gems, add the token line in [Private gems](#private-gems) to **Environment variables**.
+5. Paste this text into the **Setup script** field:
 
 ```bash
 #!/bin/bash
@@ -83,6 +84,18 @@ bash "$script"
 ```
 
 To check the environment, start a session in a repository with a `.ruby-version` file and ask Claude to run `command -v ruby` and `ruby -v`. The first command must show `/opt/mise/shims/ruby`, and the second must show the version in `.ruby-version`.
+
+### Private gems
+
+A session can get a repository from GitHub only when the repository is attached to the session. So `bundle install` cannot clone a gem from a private repository that is not attached. Bundler uses a token in `BUNDLE_GITHUB__COM` for those clones:
+
+```text
+BUNDLE_GITHUB__COM=x-access-token:<token>
+```
+
+- Make the token on a bot account that has only the Read role on the repositories of the private gems. All users of the environment can read its environment variables.
+- Use a classic personal access token if the bot is an outside collaborator. A fine-grained token cannot get to private repositories of an organization for an outside collaborator.
+- A network secret cannot hold this token. Claude Code never adds a network secret to a request to GitHub.
 
 ## Update the toolchain
 
