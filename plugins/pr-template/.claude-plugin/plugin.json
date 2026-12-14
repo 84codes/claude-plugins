@@ -1,6 +1,6 @@
 {
   "name": "pr-template",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Blocks pull requests in 84codes enterprise repositories whose body does not follow the PR template, and adds PR description rules to the session context.",
   "author": {
     "name": "84codes",
