@@ -58,6 +58,10 @@ for service in lavinmq rabbitmq-server; do
 done
 # The sandbox has no IPv6, and LavinMQ stops on startup when it cannot bind to "::".
 sed -i 's/^bind = ::$/bind = 127.0.0.1/' /etc/lavinmq/lavinmq.ini
+if grep -Eq '^[[:space:]]*bind[[:space:]]*=[[:space:]]*\[?::' /etc/lavinmq/lavinmq.ini; then
+  echo 'at=error msg="lavinmq.ini still binds to ::, change the sed for its new format"' >&2
+  exit 1
+fi
 
 printf 'at=info event=install_mise\n'
 mise_url="https://github.com/jdx/mise/releases/download/v$mise_version"

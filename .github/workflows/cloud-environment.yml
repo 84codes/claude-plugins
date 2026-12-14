@@ -31,9 +31,7 @@ jobs:
 
       - name: Run the script and check Ruby and LavinMQ
         run: |
-          # The cloud sandbox has no IPv6.
-          docker run --rm --sysctl net.ipv6.conf.all.disable_ipv6=1 \
-            -v "$PWD/cloud-environment:/ce:ro" ubuntu:24.04 bash -euo pipefail -c '
+          docker run --rm -v "$PWD/cloud-environment:/ce:ro" ubuntu:24.04 bash -euo pipefail -c '
             apt-get update -qq
             apt-get install -y -qq curl ca-certificates gnupg systemd >/dev/null
             start=$(date +%s)
