@@ -11,7 +11,7 @@ mise_version=2026.12.8
 # SHA-256 of mise-v$mise_version-linux-x64, from SHASUMS256.txt in the mise release.
 mise_sha256=c2857f0ac537563ddd883127d8f7f8278d9cce7bf3705559eb4bf19ff7116b1d
 
-# The Crystal and LavinMQ apt repositories below are for Ubuntu 24.04 (noble) only.
+# The apt repositories below are for Ubuntu 24.04 (noble) only.
 # shellcheck source=/dev/null
 source /etc/os-release
 if [[ $(id -u) != 0 || $ID != ubuntu || $VERSION_CODENAME != noble ]]; then
@@ -67,10 +67,7 @@ apt-get update -qq
 apt-get -o Dpkg::Options::=--force-confold install -y --no-install-recommends \
   build-essential crystal lavinmq libcurl4-openssl-dev libffi-dev libgmp-dev \
   liblz4-dev libpq-dev libreadline-dev libsqlite3-dev libssl-dev libxml2-dev \
-  libyaml-dev pkg-config rabbitmq-server zlib1g-dev erlang-base erlang-asn1 erlang-crypto \
-  erlang-eldap erlang-ftp erlang-inets erlang-mnesia erlang-os-mon erlang-parsetools \
-  erlang-public-key erlang-runtime-tools erlang-snmp erlang-ssl erlang-syntax-tools \
-  erlang-tftp erlang-tools erlang-xmerl
+  libyaml-dev pkg-config rabbitmq-server zlib1g-dev
 
 # LavinMQ and RabbitMQ use the same AMQP port. Claude starts the one that a test needs.
 for service in lavinmq rabbitmq-server; do
