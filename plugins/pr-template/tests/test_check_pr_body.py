@@ -89,6 +89,16 @@ class GhPrCreate(unittest.TestCase):
             Path(tmp, "body.md").write_text("## Summary\nstuff")
             self.assertTrue(hook.evaluate(bash(cmd, cwd=tmp), ORG_ONLY))
 
+    def test_body_file_deleted_by_the_command_is_skipped(self):
+        # The hook runs after the command, so the body file can be gone by then.
+        for cmd in (
+            "gh pr create -R 84codes/api -t t --body-file b.md && rm b.md",
+            "gh api -X PATCH repos/84codes/api/pulls/12 -F body=@b.md; rm b.md",
+            "gh api -X PATCH repos/84codes/api/pulls/12 --input b.json; rm b.json",
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                self.assertEqual(hook.evaluate(bash(cmd, cwd=tmp), ORG_ONLY), [], cmd)
+
     def test_body_file_from_shell_variable_is_read(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "body.md").write_text(GOOD_BODY)
