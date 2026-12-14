@@ -19,8 +19,11 @@ DRAFT_FLAGS = ("-d", "--draft")
 VALUE_FLAGS = ("-R", "--repo")
 
 COPILOT_STEPS = """Copilot now reviews {pr}. Handle its review before you say that the PR is done:
-1. Wait for the review, for example with `gh event listen --resource <PR URL> --event \
-com.github.pull_request.review.submitted.v1 --timeout 30m`.
+1. Read the Copilot reviews on the head commit with `gh pr view <PR> --json reviews`. Copilot \
+can finish while you do other work. If no Copilot review is on the head commit yet, wait for it, \
+for example with `gh event listen --resource <PR URL> --event \
+com.github.pull_request.review.submitted.v1 --timeout 30m`. That command misses a review that \
+arrives before it starts, so run it in the background and then read the reviews again.
 2. Read each Copilot comment. Fix a finding when you can show the bug: a failing test, or a \
 path from a real caller to the bad line. Else decline it.
 3. Reply to each thread with the fix or with the reason that you declined it. Then resolve it.
@@ -83,7 +86,7 @@ def check(seg: list[str], directory: str, output: str) -> str | None:
     if review is None:
         return steps
     return (
-        f"{review} Run the workflow:review skill on this branch now. If it ends with an "
+        f"{review} Run the workflow:review skill on the PR's branch now. If it ends with an "
         f"Important finding that you cannot fix, run `{undo}` and tell the user. "
         "Next time, open the PR with --draft and run the review before `gh pr ready`.\n" + steps
     )
