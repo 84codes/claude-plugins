@@ -17,6 +17,8 @@ import common
 
 DRAFT_FLAGS = ("-d", "--draft")
 VALUE_FLAGS = ("-R", "--repo")
+# gh pr view fails with these texts when the PR does not exist, so `gh pr ready` failed too.
+NO_PR = ("Could not resolve to a PullRequest", "no pull requests found")
 
 COPILOT_STEPS = """Copilot now reviews {url}. Handle its review before you say that the PR is \
 done:
@@ -24,7 +26,8 @@ done:
 other work. If no Copilot review is on the head commit yet, wait for it, for example with \
 `gh event listen --resource {url} --event com.github.pull_request.review.submitted.v1 \
 --timeout 30m`. That command misses a review that arrives before it starts, so run it in the \
-background and then read the reviews again.
+background and then read the reviews again. The event also fires for other reviews, for \
+example your own reply on a thread, so check that the new review is from Copilot.
 2. Read the line comments of that review with \
 `gh api --paginate repos/{slug}/pulls/{number}/comments`. They hold the findings. Fix a finding \
 when you can show the bug: a failing test, or a path from a real caller to the bad line. Else \
@@ -82,7 +85,12 @@ def check(seg: list[str], directory: str, output: str) -> str | None:
         url = f"https://github.com/{slug}/pull/{number}"
         review = f"{url} opened ready, not as a draft, so the workflow review did not run."
     else:
-        sha, number, url, draft = pr_info(repo, pr_selector(seg), directory)
+        try:
+            sha, number, url, draft = pr_info(repo, pr_selector(seg), directory)
+        except common.GhError as err:
+            if any(text in str(err) for text in NO_PR):
+                return None
+            raise
         if draft:
             # The command did not make the PR ready, for example because gh failed.
             return None

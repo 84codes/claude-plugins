@@ -163,6 +163,15 @@ class TestReadyCheck(RepoTest):
         self.fake_gh(draft=True)
         self.assertEqual(ready_check.evaluate(bash("gh pr ready 5 || true", self.repo())), [])
 
+    def test_ready_on_a_missing_pr_says_nothing(self):
+        for error in (
+            "GraphQL: Could not resolve to a PullRequest with the number of 99999.",
+            'no pull requests found for branch "feature"',
+        ):
+            self.fake_gh(error=error)
+            payload = bash("gh pr ready 99999 || true", self.repo())
+            self.assertEqual(ready_check.evaluate(payload), [], error)
+
     def test_ready_undo_says_nothing(self):
         fake = self.fake_gh()
         self.assertEqual(ready_check.evaluate(bash("gh pr ready --undo", self.repo())), [])
