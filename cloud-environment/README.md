@@ -32,6 +32,8 @@ The image has no Ruby 3.4 or 4.0, no Crystal and no message broker. Without this
 
 The script stops LavinMQ and RabbitMQ and disables their services, because both use the AMQP port 5672. Claude starts the broker that a test needs: `service rabbitmq-server start`, or `lavinmq &` for LavinMQ, which has no init script in the sandbox. The sandbox has no IPv6, so the script makes LavinMQ listen on 127.0.0.1.
 
+The script also gives root a superuser role in PostgreSQL, because tests run `createdb` as root. PostgreSQL does not run at the start of a session either, so Claude starts it with `service postgresql start`.
+
 A tool that only 1 or 2 repositories need does not go in this script, for example .NET or Terraform. Install it in a [SessionStart hook](https://code.claude.com/docs/en/cloud-environments.md#setup-scripts-vs-sessionstart-hooks) of that repository.
 
 ## Why mise, and not rbenv or rv
@@ -113,6 +115,6 @@ The script must run as root on Ubuntu 24.04. You can test it in a container:
 
 ```bash
 docker run --rm -v "$PWD/cloud-environment:/ce:ro" ubuntu:24.04 bash -c '
-  apt-get update -qq && apt-get install -y -qq curl ca-certificates gnupg systemd
+  apt-get update -qq && apt-get install -y -qq curl ca-certificates gnupg systemd postgresql-16
   bash /ce/setup.sh'
 ```
