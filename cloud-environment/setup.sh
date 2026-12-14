@@ -81,6 +81,12 @@ if grep -Eq '^[[:space:]]*bind[[:space:]]*=[[:space:]]*\[?::' /etc/lavinmq/lavin
   exit 1
 fi
 
+# Tests run createdb as root, and PostgreSQL in the image has no role for root.
+# The snapshot keeps the data directory, so the role is there in each session.
+service postgresql start
+su postgres -c 'createuser --superuser root'
+service postgresql stop
+
 printf 'at=info event=install_mise\n'
 mise_url="https://github.com/jdx/mise/releases/download/v$mise_version"
 download "$mise_url/mise-v$mise_version-linux-x64" --output "$setup_tmp/mise"
