@@ -29,11 +29,12 @@ jobs:
       - name: Lint the script
         run: shellcheck cloud-environment/setup.sh
 
-      - name: Run the script and check Ruby and LavinMQ
+      - name: Run the script and check Ruby, LavinMQ and PostgreSQL
         run: |
           docker run --rm -v "$PWD/cloud-environment:/ce:ro" ubuntu:24.04 bash -euo pipefail -c '
             apt-get update -qq
-            apt-get install -y -qq curl ca-certificates gnupg systemd >/dev/null
+            # The cloud image has PostgreSQL 16. The ubuntu:24.04 image does not.
+            apt-get install -y -qq curl ca-certificates gnupg systemd postgresql-16 >/dev/null
             start=$(date +%s)
             bash /ce/setup.sh
             echo "Setup took $(( $(date +%s) - start )) seconds"
@@ -46,4 +47,6 @@ jobs:
             TZ=UTC lavinmq --data-dir /tmp/lavinmq &
             timeout 30 bash -c "until (echo > /dev/tcp/127.0.0.1/5672) 2>/dev/null; do sleep 1; done"
             kill %1
+            service postgresql start
+            createdb ci_check && dropdb ci_check
           '
