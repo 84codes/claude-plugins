@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Set the claude-review/local status on the pushed head commit of the current branch."""
+"""Mark the pushed head commit of the current branch as reviewed in the local review marker."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hooks"))
 import common  # noqa: E402
 
 
-def head_to_mark(cwd: str) -> tuple[common.Repo, str]:
-    """Return (repo, head commit), or raise GhError when the head is not ready to mark."""
+def head_to_mark(cwd: str) -> str:
+    """Return the head commit, or raise GhError when the head is not ready to mark."""
     dirty = common.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd)
     if dirty:
         raise common.GhError(f"the working tree has uncommitted changes:\n{dirty}")
@@ -21,26 +21,14 @@ def head_to_mark(cwd: str) -> tuple[common.Repo, str]:
     upstream = common.run(["git", "rev-parse", "@{upstream}"], cwd)
     if upstream != sha:
         raise common.GhError(f"HEAD {sha[:7]} is not pushed (upstream is at {upstream[:7]})")
-    repo = common.remote_repo(cwd)
-    if repo is None:
-        raise common.GhError(f"no GitHub remote in {cwd}")
-    return repo, sha
+    return sha
 
 
 def mark(cwd: str, rounds: int, fixed: int) -> str:
-    repo, sha = head_to_mark(cwd)
-    slug = "/".join(repo)
+    sha = head_to_mark(cwd)
     description = f"Workflow review: {rounds} round(s), {fixed} Important finding(s) fixed"
-    common.run(
-        [
-            "gh", "api", "-X", "POST", f"repos/{slug}/statuses/{sha}",
-            "-f", "state=success",
-            "-f", f"context={common.STATUS_CONTEXT}",
-            "-f", f"description={description}",
-        ],
-        cwd,
-    )  # fmt: skip
-    return f"Marked {slug}@{sha[:7]} with {common.STATUS_CONTEXT}: {description}"
+    path = common.mark(cwd, sha, description)
+    return f"Marked {sha[:7]} as reviewed in {path}: {description}"
 
 
 def main() -> int:

@@ -48,8 +48,8 @@ def bash(command, cwd, stdout=""):
 class FakeGh:
     """Answers gh calls; passes other commands to the real runner."""
 
-    def __init__(self, state="success", sha="abc1234def", error=None):
-        self.state, self.sha, self.error, self.calls = state, sha, error, []
+    def __init__(self, sha="abc1234def", error=None):
+        self.sha, self.error, self.calls = sha, error, []
 
     def __call__(self, cmd, cwd=".", timeout=20):
         if cmd[0] != "gh":
@@ -57,13 +57,11 @@ class FakeGh:
         self.calls.append(cmd)
         if self.error:
             raise common.GhError(self.error)
-        if cmd[1:3] == ["pr", "view"]:
-            args = cmd[3 : cmd.index("--json")]
-            positional = [a for i, a in enumerate(args) if a != "-R" and args[i - 1] != "-R"]
-            if "-R" in args and not positional:
-                raise common.GhError("argument required when using the --repo flag")
-            return self.sha
-        return self.state
+        args = cmd[3 : cmd.index("--json")]
+        positional = [a for i, a in enumerate(args) if a != "-R" and args[i - 1] != "-R"]
+        if "-R" in args and not positional:
+            raise common.GhError("argument required when using the --repo flag")
+        return self.sha
 
 
 class RepoTest(unittest.TestCase):
@@ -102,53 +100,69 @@ class TestCommon(unittest.TestCase):
 
 
 class TestReadyCheck(RepoTest):
+    URL = "https://github.com/84codes/machines/pull/7\n"
+
+    def marked_repo(self, sha="abc1234def"):
+        path = self.repo()
+        common.mark(str(path), sha, "test")
+        return path
+
     def test_repo_outside_the_orgs_is_not_checked(self):
-        fake = self.fake_gh(state="missing")
+        fake = self.fake_gh()
         payload = bash("gh pr ready", self.repo(OUTSIDE))
         self.assertEqual(ready_check.evaluate(payload), [])
         self.assertEqual(fake.calls, [])
 
-    def test_create_without_draft_warns(self):
-        reasons = ready_check.evaluate(bash("gh pr create --fill", self.repo()))
-        self.assertIn("--draft", reasons[0])
+    def test_create_without_draft_asks_for_review_and_copilot(self):
+        texts = ready_check.evaluate(bash("gh pr create --fill", self.repo(), self.URL))
+        self.assertIn("--draft", texts[0])
+        self.assertIn("workflow:review", texts[0])
+        self.assertIn("gh pr ready 7 -R 84codes/machines --undo", texts[0])
+        self.assertIn("Copilot", texts[0])
 
-    def test_draft_create_passes(self):
+    def test_failed_or_draft_create_says_nothing(self):
+        cwd = self.repo()
+        self.assertEqual(ready_check.evaluate(bash("gh pr create", cwd, "error: no commits")), [])
         for flag in ("--draft", "-d"):
-            self.assertEqual(ready_check.evaluate(bash(f"gh pr create {flag}", self.repo())), [])
+            payload = bash(f"gh pr create {flag}", cwd, self.URL)
+            self.assertEqual(ready_check.evaluate(payload), [])
 
-    def test_ready_with_review_status_passes(self):
-        fake = self.fake_gh(state="success")
-        self.assertEqual(ready_check.evaluate(bash("gh pr ready 5", self.repo())), [])
+    def test_ready_on_marked_head_asks_only_for_copilot(self):
+        fake = self.fake_gh()
+        texts = ready_check.evaluate(bash("gh pr ready 5", self.marked_repo()))
+        self.assertIn("Copilot", texts[0])
+        self.assertNotIn("workflow:review", texts[0])
         self.assertIn("5", fake.calls[0])
-        self.assertIn("repos/84codes/machines/commits/abc1234def/status", fake.calls[1])
 
-    def test_ready_without_review_status_warns(self):
-        self.fake_gh(state="missing")
-        reasons = ready_check.evaluate(bash("gh pr ready", self.repo()))
-        self.assertIn("abc1234", reasons[0])
-        self.assertIn("workflow:review", reasons[0])
+    def test_ready_on_unmarked_head_asks_for_review(self):
+        self.fake_gh()
+        texts = ready_check.evaluate(bash("gh pr ready 5", self.marked_repo("other")))
+        self.assertIn("abc1234", texts[0])
+        self.assertIn("workflow:review", texts[0])
+        self.assertIn("gh pr ready 5 -R 84codes/machines --undo", texts[0])
 
-    def test_bare_ready_on_reviewed_branch_passes(self):
-        self.fake_gh(state="success")
-        self.assertEqual(ready_check.evaluate(bash("gh pr ready", self.repo())), [])
+    def test_bare_ready_uses_the_branch(self):
+        self.fake_gh()
+        texts = ready_check.evaluate(bash("gh pr ready", self.repo()))
+        self.assertIn("`gh pr ready --undo`", texts[0])
 
     def test_draft_false_is_not_a_draft(self):
-        reasons = ready_check.evaluate(bash("gh pr create --draft=false", self.repo()))
-        self.assertEqual(len(reasons), 1)
+        texts = ready_check.evaluate(bash("gh pr create --draft=false", self.repo(), self.URL))
+        self.assertEqual(len(texts), 1)
 
     def test_undo_false_is_checked(self):
-        self.fake_gh(state="missing")
+        self.fake_gh()
         self.assertEqual(
             len(ready_check.evaluate(bash("gh pr ready --undo=false", self.repo()))), 1
         )
 
-    def test_ready_undo_passes(self):
-        fake = self.fake_gh(state="missing")
+    def test_ready_undo_says_nothing(self):
+        fake = self.fake_gh()
         self.assertEqual(ready_check.evaluate(bash("gh pr ready --undo", self.repo())), [])
         self.assertEqual(fake.calls, [])
 
     def test_repo_flag_and_url_select_the_repo(self):
-        self.fake_gh(state="missing")
+        self.fake_gh()
         cwd = self.repo(OUTSIDE)
         for cmd in (
             "gh pr ready 5 -R 84codes/machines",
@@ -158,10 +172,10 @@ class TestReadyCheck(RepoTest):
         self.assertEqual(ready_check.evaluate(bash("gh pr ready 5 -R someone/other", cwd)), [])
 
     def test_ready_after_cd_into_org_repo_is_checked(self):
-        self.fake_gh(state="failure")
+        self.fake_gh()
         path = self.repo()
-        payload = bash(f"cd {path} && gh pr ready", "/")
-        self.assertIn("found: failure", ready_check.evaluate(payload)[0])
+        texts = ready_check.evaluate(bash(f"cd {path} && gh pr ready", "/"))
+        self.assertIn("workflow:review", texts[0])
 
     def run_main(self, payload):
         stdout = io.StringIO()
@@ -172,19 +186,26 @@ class TestReadyCheck(RepoTest):
             self.assertEqual(ready_check.main(), 0)
         return stdout.getvalue()
 
-    def test_warning_reaches_claude_and_never_blocks(self):
-        self.fake_gh(state="missing")
-        output = json.loads(self.run_main(bash("gh pr ready", self.repo())))
-        self.assertIn("workflow:review", output["hookSpecificOutput"]["additionalContext"])
+    def test_text_reaches_claude_after_the_call(self):
+        self.fake_gh()
+        output = json.loads(self.run_main(bash("gh pr ready", self.repo())))["hookSpecificOutput"]
+        self.assertEqual(output["hookEventName"], "PostToolUse")
+        self.assertIn("workflow:review", output["additionalContext"])
 
-    def test_gh_error_is_reported_and_does_not_block(self):
+    def test_gh_error_is_reported(self):
         self.fake_gh(error="HTTP 502")
         output = json.loads(self.run_main(bash("gh pr ready", self.repo())))
         self.assertIn("HTTP 502", output["hookSpecificOutput"]["additionalContext"])
 
-    def test_no_output_when_reviewed(self):
-        self.fake_gh(state="success")
-        self.assertEqual(self.run_main(bash("gh pr ready", self.repo())), "")
+    def test_no_output_for_other_commands(self):
+        self.assertEqual(self.run_main(bash("gh pr view 5", self.repo())), "")
+
+
+class TestHookEvents(unittest.TestCase):
+    def test_no_pre_tool_use_hook(self):
+        # /steward does not start when a plugin has a PreToolUse hook on shell commands.
+        config = json.loads((ROOT / "hooks" / "hooks.json").read_text())
+        self.assertEqual(set(config["hooks"]), {"PostToolUse", "SessionStart"})
 
 
 class TestPrFlow(RepoTest):
@@ -245,34 +266,42 @@ class TestMarkReviewed(RepoTest):
         git(path, "push", "-q", "-u", "pushto", "main")
         return path
 
-    def test_marks_the_pushed_head(self):
+    def test_marks_the_pushed_head_without_github(self):
         fake = self.fake_gh()
         path = self.pushed_repo()
         sha = REAL_RUN(["git", "rev-parse", "HEAD"], str(path))
         message = mark_reviewed.mark(str(path), rounds=2, fixed=1)
         self.assertIn(sha[:7], message)
-        call = fake.calls[0]
-        self.assertIn(f"repos/84codes/machines/statuses/{sha}", call)
-        self.assertIn("context=claude-review/local", call)
-        self.assertIn("state=success", call)
+        self.assertIn(sha, common.reviewed(str(path)))
+        self.assertTrue((path / ".git" / "claude-review").is_file())
+        self.assertEqual(fake.calls, [])
+
+    def test_worktrees_share_the_marker(self):
+        path = self.pushed_repo()
+        sha = REAL_RUN(["git", "rev-parse", "HEAD"], str(path))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        other = Path(tmp.name) / "wt"
+        git(path, "worktree", "add", "-q", "--detach", str(other))
+        self.addCleanup(git, path, "worktree", "remove", "--force", str(other))
+        mark_reviewed.mark(str(path), 1, 0)
+        self.assertIn(sha, common.reviewed(str(other)))
 
     def test_refuses_uncommitted_changes(self):
-        fake = self.fake_gh()
         path = self.pushed_repo()
         (path / "a.txt").write_text("changed")
         with self.assertRaisesRegex(common.GhError, "uncommitted"):
             mark_reviewed.mark(str(path), 1, 0)
-        self.assertEqual(fake.calls, [])
+        self.assertEqual(common.reviewed(str(path)), set())
 
     def test_refuses_unpushed_head(self):
-        fake = self.fake_gh()
         path = self.pushed_repo()
         git(
             path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "b", "--allow-empty"
         )
         with self.assertRaisesRegex(common.GhError, "not pushed"):
             mark_reviewed.mark(str(path), 1, 0)
-        self.assertEqual(fake.calls, [])
+        self.assertEqual(common.reviewed(str(path)), set())
 
 
 if __name__ == "__main__":

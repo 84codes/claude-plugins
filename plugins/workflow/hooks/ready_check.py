@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""PreToolUse hook: in an 84codes repo, warn Claude when a PR goes ready without the review.
+"""PostToolUse hook: in an 84codes repo, tell Claude what to do after a PR goes ready.
 
-Warns on `gh pr create` without --draft, and on `gh pr ready` when the PR's head commit has
-no successful claude-review/local status. It never blocks the call: the warning reaches
-Claude as additionalContext and the command runs.
+A PR goes ready with `gh pr ready`, or with `gh pr create` without --draft. When the review
+marker (see common.marker_path) does not list the PR's head commit, the hook tells Claude to
+run the workflow review now. In both cases it tells Claude to handle the Copilot review.
+The hook runs after the call because /steward does not start when a plugin has a PreToolUse
+hook on shell commands. It never blocks: the text reaches Claude as additionalContext.
 """
 
 from __future__ import annotations
@@ -15,6 +17,17 @@ import common
 
 DRAFT_FLAGS = ("-d", "--draft")
 VALUE_FLAGS = ("-R", "--repo")
+
+COPILOT_STEPS = """Copilot now reviews {pr}. Handle its review before you say that the PR is done:
+1. Wait for the review, for example with `gh event listen --resource <PR URL> --event \
+com.github.pull_request.review.submitted.v1 --timeout 30m`.
+2. Read each Copilot comment. Fix a finding when you can show the bug: a failing test, or a \
+path from a real caller to the bad line. Else decline it.
+3. Reply to each thread with the fix or with the reason that you declined it. Then resolve it.
+4. When Copilot reviews the new head commit after a push, do it again. Stop when the latest \
+Copilot review on the head commit has no open findings.
+A fix in this step does not need a new workflow review. If a /steward or /ship watch handles \
+this PR and includes Copilot, leave the review to the watch."""
 
 
 def pr_selector(seg: list[str]) -> str | None:
@@ -30,19 +43,14 @@ def pr_selector(seg: list[str]) -> str | None:
     return None
 
 
-def review_state(repo: common.Repo, selector: str | None, directory: str) -> tuple[str, str]:
-    """Return (head commit, state of claude-review/local on it, or "missing")."""
-    slug = "/".join(repo)
+def head_commit(repo: common.Repo, selector: str | None, directory: str) -> str:
     # gh refuses --repo without a PR argument, so a bare `gh pr ready` uses the checkout's branch.
-    view = ["gh", "pr", "view", *([selector, "-R", slug] if selector else [])]
-    sha = common.run([*view, "--json", "headRefOid", "--jq", ".headRefOid"], directory)
-    jq = f'[.statuses[] | select(.context == "{common.STATUS_CONTEXT}") | .state][0] // "missing"'
-    state = common.run(["gh", "api", f"repos/{slug}/commits/{sha}/status", "--jq", jq], directory)
-    return sha, state
+    view = ["gh", "pr", "view", *([selector, "-R", "/".join(repo)] if selector else [])]
+    return common.run([*view, "--json", "headRefOid", "--jq", ".headRefOid"], directory)
 
 
-def check(seg: list[str], directory: str) -> str | None:
-    """Return the warning for one simple command, or None."""
+def check(seg: list[str], directory: str, output: str) -> str | None:
+    """Return the text for Claude after one simple command, or None."""
     ready, create = common.gh_pr(seg, "ready"), common.gh_pr(seg, "create")
     if not (ready or create):
         return None
@@ -55,17 +63,29 @@ def check(seg: list[str], directory: str) -> str | None:
         return None
     slug = "/".join(repo)
     if create:
-        return (
-            f"{slug}: this PR opens ready, not as a draft, so the workflow review did not run. "
-            "Run the workflow:review skill on it now. Next time, open the PR with --draft."
-        )
-    sha, state = review_state(repo, pr_selector(seg), directory)
-    if state == "success":
-        return None
+        created = common.pr_url(output)
+        if created is None:
+            return None
+        pr = f"https://github.com/{slug}/pull/{created[1]}"
+        undo = f"gh pr ready {created[1]} -R {slug} --undo"
+        review = f"{pr} opened ready, not as a draft, so the workflow review did not run."
+    else:
+        selector = pr_selector(seg)
+        pr = f"{slug} PR {selector}" if selector else f"the {slug} PR of this branch"
+        undo = f"gh pr ready {selector} -R {slug} --undo" if selector else "gh pr ready --undo"
+        sha = head_commit(repo, selector, directory)
+        review = None
+        if sha not in common.reviewed(directory):
+            review = (
+                f"{pr} went ready, but the workflow review did not mark its head commit {sha[:7]}."
+            )
+    steps = COPILOT_STEPS.format(pr=pr)
+    if review is None:
+        return steps
     return (
-        f"{slug}: the head commit {sha[:7]} has no successful {common.STATUS_CONTEXT} status "
-        f"(found: {state}), so the PR goes ready without the workflow review. Tell the user, "
-        "and offer to run the workflow:review skill on this branch."
+        f"{review} Run the workflow:review skill on this branch now. If it ends with an "
+        f"Important finding that you cannot fix, run `{undo}` and tell the user. "
+        "Next time, open the PR with --draft and run the review before `gh pr ready`.\n" + steps
     )
 
 
@@ -74,24 +94,26 @@ def evaluate(payload: dict) -> list[str]:
         return []
     command = (payload.get("tool_input") or {}).get("command", "")
     cwd = payload.get("cwd") or "."
-    warnings = []
+    response = payload.get("tool_response") or {}
+    output = response.get("stdout", "") if isinstance(response, dict) else str(response)
+    texts = []
     for seg, directory in common.segments(command, cwd):
-        warning = check(seg, directory)
-        if warning:
-            warnings.append(warning)
-    return warnings
+        text = check(seg, directory, output)
+        if text:
+            texts.append(text)
+    return texts
 
 
 def main() -> int:
     payload = json.load(sys.stdin)
     try:
-        warnings = evaluate(payload)
+        texts = evaluate(payload)
     except (common.GhError, OSError) as err:
-        warnings = [f"The workflow ready check could not read the review status: {err}"]
-    if warnings:
-        context = "\n".join(warnings)
+        texts = [f"The workflow ready check could not read the review marker: {err}"]
+    if texts:
+        context = "\n".join(texts)
         output = {
-            "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": context}
+            "hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}
         }
         print(json.dumps(output))
     return 0
