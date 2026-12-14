@@ -28,6 +28,10 @@ If the plugin's commands don't show up in the `/` menu, run `/reload-plugins`.
 | [pr-template](plugins/pr-template) | Tells Claude to fix pull requests in 84codes enterprise repositories whose body does not follow the PR template, and adds PR description rules to the session context. |
 | [workflow](plugins/workflow) | The 84codes pull request workflow: org rules, a clean-context review before a pull request goes ready, and a check that warns when a pull request goes ready without it. |
 
+## Cloud environment
+
+[cloud-environment](cloud-environment) has the setup script for the 84codes Claude Code cloud environment. The script installs mise with prebuilt Rubies, Crystal, LavinMQ, RabbitMQ and lint tools in the sandbox that runs Claude Code sessions on claude.ai.
+
 ## Developing plugins
 
 You can try the marketplace locally before pushing to the remote. Point
