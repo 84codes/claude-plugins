@@ -147,15 +147,19 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def quote_free_prefix(line: str) -> str:
+    """Leading text of a line, cut before quotes that shell escaping can change."""
+    return normalize(re.split(r"['\"`\\$]", line)[0])[:GUIDANCE_PREFIX_MAX]
+
+
 def guidance_prefix(line: str) -> str | None:
-    """Leading text of a guidance line, cut before quotes that shell escaping can change."""
-    prefix = normalize(re.split(r"['\"`\\$]", line)[0])[:GUIDANCE_PREFIX_MAX]
+    prefix = quote_free_prefix(line)
     return prefix if len(prefix) >= GUIDANCE_PREFIX_MIN else None
 
 
-def template_rules(template: str) -> tuple[list[str], list[str]]:
-    """Return (headings that must appear, guidance text that must not appear)."""
-    headings, leftovers = [], []
+def template_rules(template: str) -> tuple[list[str], list[str], list[str]]:
+    """Return (headings that must appear, guidance text and comment starts that must not)."""
+    headings, leftovers, comments = [], [], []
     for line in strip_comments(template).splitlines():
         line = line.strip()
         heading = re.match(r"^#{1,6}\s+(.+)$", line)
@@ -167,16 +171,26 @@ def template_rules(template: str) -> tuple[list[str], list[str]]:
         first = next((s.strip() for s in comment.splitlines() if s.strip()), "")
         if prefix := guidance_prefix(first):
             leftovers.append(prefix)
-    return headings, leftovers
+        # A short comment has no guidance prefix, so match it against the body's comments.
+        if start := quote_free_prefix(first):
+            comments.append(start)
+    return headings, leftovers, comments
 
 
 def problems(body: str, template: str) -> list[str]:
     text = normalize(body)
-    headings, leftovers = template_rules(template)
+    headings, leftovers, comments = template_rules(template)
     found = [
         f"missing heading: {h}" for h in headings if not re.search(r"#{1,6} " + re.escape(h), text)
     ]
-    found += [f"template text left in: {g}..." for g in leftovers if g in text]
+    # A body in $'...' or in JSON keeps line breaks as \n, so skip those at a comment's start.
+    kept = [
+        normalize(re.sub(r"^(?:\s|\\[nrt])+", "", c))
+        for c in re.findall(r"<!--(.*?)-->", body, flags=re.S)
+    ]
+    left = [g for g in leftovers if g in text]
+    left += [c for c in comments if any(k.startswith(c) for k in kept)]
+    found += [f"template text left in: {g}..." for g in dict.fromkeys(left)]
     return found
 
 
@@ -205,13 +219,41 @@ def segments(command: str) -> list[list[str]]:
     return [s for s in out if s]
 
 
+# gh pr options that take no value, so the token after one is not that option's value.
+BOOLEAN_FLAGS = {
+    "-d",
+    "--draft",
+    "-e",
+    "--editor",
+    "-f",
+    "--fill",
+    "--fill-first",
+    "--fill-verbose",
+    "-w",
+    "--web",
+    "--dry-run",
+    "--no-maintainer-edit",
+}
+
+
+def takes_value(arg: str) -> bool:
+    is_option = arg.startswith("--") or (len(arg) == 2 and arg.startswith("-"))
+    return is_option and "=" not in arg and arg not in BOOLEAN_FLAGS
+
+
 def flag_value(args: list[str], names: tuple[str, ...]) -> str | None:
     for i, arg in enumerate(args):
+        # An option's value is not a flag, e.g. the title in --title '-F flag support'.
+        is_value = i > 0 and takes_value(args[i - 1])
         for name in names:
             if arg == name and i + 1 < len(args):
                 return args[i + 1]
             if name.startswith("--") and arg.startswith(name + "="):
                 return arg[len(name) + 1 :]
+            # gh also takes a short flag's value attached: -R84codes/foo or -R=84codes/foo.
+            attached = not name.startswith("--") and arg.startswith(name) and len(arg) > len(name)
+            if attached and not is_value:
+                return arg[len(name) :].removeprefix("=")
     return None
 
 

@@ -1,6 +1,6 @@
 {
   "name": "pr-template",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Tells Claude to fix pull requests in 84codes enterprise repositories whose body does not follow the PR template, and adds PR description rules to the session context.",
   "author": {
     "name": "84codes",

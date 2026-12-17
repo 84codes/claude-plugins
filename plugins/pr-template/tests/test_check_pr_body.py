@@ -75,6 +75,21 @@ class GhPrCreate(unittest.TestCase):
         reasons = hook.evaluate(bash(heredoc_create(body)), ORG_ONLY)
         self.assertIn("template text left in: Replace the italic text", reasons[0])
 
+    def test_leftover_short_html_comment_is_blocked(self):
+        fetch = fetcher({("84codes", ".github", ""): ORG_TEMPLATE + "\n<!--\nTODO\n-->\n"})
+        reasons = hook.evaluate(bash(heredoc_create(GOOD_BODY + "\n<!-- TODO -->")), fetch)
+        self.assertIn("template text left in: TODO...", reasons[0])
+        self.assertEqual(hook.evaluate(bash(heredoc_create(GOOD_BODY + "\nTODO: none")), fetch), [])
+
+    def test_escaped_short_html_comment_is_blocked(self):
+        fetch = fetcher({("84codes", ".github", ""): "<!--\nTODO\n-->\n"})
+        ansi_c = "gh pr create -R 84codes/api -b $'<!--\\nTODO\\n-->'"
+        self.assertIn("template text left in: TODO...", hook.evaluate(bash(ansi_c), fetch)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "body.json").write_text(json.dumps({"body": "<!--\nTODO\n-->"}))
+            cmd = "gh api -X PATCH repos/84codes/api/pulls/12 --input body.json"
+            self.assertIn("left in: TODO...", hook.evaluate(bash(cmd, cwd=tmp), fetch)[0])
+
     def test_fill_without_body_is_blocked(self):
         self.assertTrue(hook.evaluate(bash("gh pr create -R 84codes/api --fill"), ORG_ONLY))
 
@@ -233,6 +248,20 @@ class GhPrEditAndApi(unittest.TestCase):
     def test_edit_with_bad_body_is_blocked(self):
         cmd = "gh pr edit 12 -R 84codes/api --body 'short'"
         self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
+
+    def test_values_attached_to_short_flags_are_read(self):
+        create = "gh pr create -R84codes/api -b'## Summary'"
+        edit = "gh pr edit 1 -R=84codes/api -b'## Summary'"
+        for command in (create, edit):
+            self.assertTrue(hook.evaluate(bash(command), ORG_ONLY), command)
+
+    def test_option_value_that_looks_like_a_short_flag_is_not_read(self):
+        command = "gh pr create -R84codes/api --title '-F flag support' --body short"
+        self.assertTrue(hook.evaluate(bash(command), ORG_ONLY))
+
+    def test_attached_flag_after_a_valueless_option_is_read(self):
+        command = "gh pr create --no-maintainer-edit -R84codes/api --body short"
+        self.assertTrue(hook.evaluate(bash(command), ORG_ONLY))
 
     def test_edit_by_url_uses_url_repo(self):
         cmd = "gh pr edit https://github.com/84codes/api/pull/12 --body 'x'"
