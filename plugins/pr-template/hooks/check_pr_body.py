@@ -222,6 +222,9 @@ def flag_value(args: list[str], names: tuple[str, ...]) -> str | None:
                 return args[i + 1]
             if name.startswith("--") and arg.startswith(name + "="):
                 return arg[len(name) + 1 :]
+            # gh also takes a short flag's value attached: -R84codes/foo or -R=84codes/foo.
+            if not name.startswith("--") and arg.startswith(name) and len(arg) > len(name):
+                return arg[len(name) :].removeprefix("=")
     return None
 
 

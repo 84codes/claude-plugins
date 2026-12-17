@@ -240,6 +240,12 @@ class GhPrEditAndApi(unittest.TestCase):
         cmd = "gh pr edit 12 -R 84codes/api --body 'short'"
         self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
 
+    def test_values_attached_to_short_flags_are_read(self):
+        create = "gh pr create -R84codes/api -b'## Summary'"
+        edit = "gh pr edit 1 -R=84codes/api -b'## Summary'"
+        for command in (create, edit):
+            self.assertTrue(hook.evaluate(bash(command), ORG_ONLY), command)
+
     def test_edit_by_url_uses_url_repo(self):
         cmd = "gh pr edit https://github.com/84codes/api/pull/12 --body 'x'"
         self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))
