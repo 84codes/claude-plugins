@@ -220,7 +220,20 @@ def segments(command: str) -> list[list[str]]:
 
 
 # gh pr options that take no value, so the token after one is not that option's value.
-BOOLEAN_FLAGS = {"-d", "--draft", "-f", "--fill", "--fill-first", "--fill-verbose", "-w", "--web"}
+BOOLEAN_FLAGS = {
+    "-d",
+    "--draft",
+    "-e",
+    "--editor",
+    "-f",
+    "--fill",
+    "--fill-first",
+    "--fill-verbose",
+    "-w",
+    "--web",
+    "--dry-run",
+    "--no-maintainer-edit",
+}
 
 
 def takes_value(arg: str) -> bool:
