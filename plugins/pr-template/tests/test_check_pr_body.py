@@ -255,6 +255,10 @@ class GhPrEditAndApi(unittest.TestCase):
         for command in (create, edit):
             self.assertTrue(hook.evaluate(bash(command), ORG_ONLY), command)
 
+    def test_option_value_that_looks_like_a_short_flag_is_not_read(self):
+        command = "gh pr create -R84codes/api --title '-F flag support' --body short"
+        self.assertTrue(hook.evaluate(bash(command), ORG_ONLY))
+
     def test_edit_by_url_uses_url_repo(self):
         cmd = "gh pr edit https://github.com/84codes/api/pull/12 --body 'x'"
         self.assertTrue(hook.evaluate(bash(cmd), ORG_ONLY))

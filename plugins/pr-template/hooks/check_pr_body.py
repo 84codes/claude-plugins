@@ -219,15 +219,27 @@ def segments(command: str) -> list[list[str]]:
     return [s for s in out if s]
 
 
+# gh pr options that take no value, so the token after one is not that option's value.
+BOOLEAN_FLAGS = {"-d", "--draft", "-f", "--fill", "--fill-first", "--fill-verbose", "-w", "--web"}
+
+
+def takes_value(arg: str) -> bool:
+    is_option = arg.startswith("--") or (len(arg) == 2 and arg.startswith("-"))
+    return is_option and "=" not in arg and arg not in BOOLEAN_FLAGS
+
+
 def flag_value(args: list[str], names: tuple[str, ...]) -> str | None:
     for i, arg in enumerate(args):
+        # An option's value is not a flag, e.g. the title in --title '-F flag support'.
+        is_value = i > 0 and takes_value(args[i - 1])
         for name in names:
             if arg == name and i + 1 < len(args):
                 return args[i + 1]
             if name.startswith("--") and arg.startswith(name + "="):
                 return arg[len(name) + 1 :]
             # gh also takes a short flag's value attached: -R84codes/foo or -R=84codes/foo.
-            if not name.startswith("--") and arg.startswith(name) and len(arg) > len(name):
+            attached = not name.startswith("--") and arg.startswith(name) and len(arg) > len(name)
+            if attached and not is_value:
                 return arg[len(name) :].removeprefix("=")
     return None
 
