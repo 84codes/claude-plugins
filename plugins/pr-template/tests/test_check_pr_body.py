@@ -81,6 +81,15 @@ class GhPrCreate(unittest.TestCase):
         self.assertIn("template text left in: TODO...", reasons[0])
         self.assertEqual(hook.evaluate(bash(heredoc_create(GOOD_BODY + "\nTODO: none")), fetch), [])
 
+    def test_escaped_short_html_comment_is_blocked(self):
+        fetch = fetcher({("84codes", ".github", ""): "<!--\nTODO\n-->\n"})
+        ansi_c = "gh pr create -R 84codes/api -b $'<!--\\nTODO\\n-->'"
+        self.assertIn("template text left in: TODO...", hook.evaluate(bash(ansi_c), fetch)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "body.json").write_text(json.dumps({"body": "<!--\nTODO\n-->"}))
+            cmd = "gh api -X PATCH repos/84codes/api/pulls/12 --input body.json"
+            self.assertIn("left in: TODO...", hook.evaluate(bash(cmd, cwd=tmp), fetch)[0])
+
     def test_fill_without_body_is_blocked(self):
         self.assertTrue(hook.evaluate(bash("gh pr create -R 84codes/api --fill"), ORG_ONLY))
 

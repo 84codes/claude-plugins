@@ -183,7 +183,11 @@ def problems(body: str, template: str) -> list[str]:
     found = [
         f"missing heading: {h}" for h in headings if not re.search(r"#{1,6} " + re.escape(h), text)
     ]
-    kept = [normalize(c) for c in re.findall(r"<!--(.*?)-->", body, flags=re.S)]
+    # A body in $'...' or in JSON keeps line breaks as \n, so skip those at a comment's start.
+    kept = [
+        normalize(re.sub(r"^(?:\s|\\[nrt])+", "", c))
+        for c in re.findall(r"<!--(.*?)-->", body, flags=re.S)
+    ]
     left = [g for g in leftovers if g in text]
     left += [c for c in comments if any(k.startswith(c) for k in kept)]
     found += [f"template text left in: {g}..." for g in dict.fromkeys(left)]
