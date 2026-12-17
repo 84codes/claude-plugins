@@ -17,7 +17,7 @@
       "name": "pr-template",
       "source": "./plugins/pr-template",
       "description": "Tells Claude to fix pull requests in 84codes enterprise repositories whose body does not follow the PR template, and adds PR description rules to the session context.",
-      "version": "0.6.0",
+      "version": "0.6.1",
       "category": "github",
       "keywords": ["github", "pull-request", "template", "hook"]
     },

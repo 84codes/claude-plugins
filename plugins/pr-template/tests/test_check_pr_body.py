@@ -75,6 +75,12 @@ class GhPrCreate(unittest.TestCase):
         reasons = hook.evaluate(bash(heredoc_create(body)), ORG_ONLY)
         self.assertIn("template text left in: Replace the italic text", reasons[0])
 
+    def test_leftover_short_html_comment_is_blocked(self):
+        fetch = fetcher({("84codes", ".github", ""): ORG_TEMPLATE + "\n<!--\nTODO\n-->\n"})
+        reasons = hook.evaluate(bash(heredoc_create(GOOD_BODY + "\n<!-- TODO -->")), fetch)
+        self.assertIn("template text left in: TODO...", reasons[0])
+        self.assertEqual(hook.evaluate(bash(heredoc_create(GOOD_BODY + "\nTODO: none")), fetch), [])
+
     def test_fill_without_body_is_blocked(self):
         self.assertTrue(hook.evaluate(bash("gh pr create -R 84codes/api --fill"), ORG_ONLY))
 

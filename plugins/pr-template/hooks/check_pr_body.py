@@ -147,15 +147,19 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def quote_free_prefix(line: str) -> str:
+    """Leading text of a line, cut before quotes that shell escaping can change."""
+    return normalize(re.split(r"['\"`\\$]", line)[0])[:GUIDANCE_PREFIX_MAX]
+
+
 def guidance_prefix(line: str) -> str | None:
-    """Leading text of a guidance line, cut before quotes that shell escaping can change."""
-    prefix = normalize(re.split(r"['\"`\\$]", line)[0])[:GUIDANCE_PREFIX_MAX]
+    prefix = quote_free_prefix(line)
     return prefix if len(prefix) >= GUIDANCE_PREFIX_MIN else None
 
 
-def template_rules(template: str) -> tuple[list[str], list[str]]:
-    """Return (headings that must appear, guidance text that must not appear)."""
-    headings, leftovers = [], []
+def template_rules(template: str) -> tuple[list[str], list[str], list[str]]:
+    """Return (headings that must appear, guidance text and comment starts that must not)."""
+    headings, leftovers, comments = [], [], []
     for line in strip_comments(template).splitlines():
         line = line.strip()
         heading = re.match(r"^#{1,6}\s+(.+)$", line)
@@ -167,16 +171,22 @@ def template_rules(template: str) -> tuple[list[str], list[str]]:
         first = next((s.strip() for s in comment.splitlines() if s.strip()), "")
         if prefix := guidance_prefix(first):
             leftovers.append(prefix)
-    return headings, leftovers
+        # A short comment has no guidance prefix, so match it against the body's comments.
+        if start := quote_free_prefix(first):
+            comments.append(start)
+    return headings, leftovers, comments
 
 
 def problems(body: str, template: str) -> list[str]:
     text = normalize(body)
-    headings, leftovers = template_rules(template)
+    headings, leftovers, comments = template_rules(template)
     found = [
         f"missing heading: {h}" for h in headings if not re.search(r"#{1,6} " + re.escape(h), text)
     ]
-    found += [f"template text left in: {g}..." for g in leftovers if g in text]
+    kept = [normalize(c) for c in re.findall(r"<!--(.*?)-->", body, flags=re.S)]
+    left = [g for g in leftovers if g in text]
+    left += [c for c in comments if any(k.startswith(c) for k in kept)]
+    found += [f"template text left in: {g}..." for g in dict.fromkeys(left)]
     return found
 
 
