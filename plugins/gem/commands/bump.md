@@ -1,6 +1,6 @@
 ---
 description: Bump gem dependencies and create commits with changelog and security advisory summaries
-allowed-tools: Bash(bundle outdated *), Bash(bundle update --conservative *), Bash(git add Gemfile.lock), Bash(git commit *), Bash(git diff *), Bash(curl *), Bash(bundle exec rake test), WebFetch
+allowed-tools: Bash(grep *), Bash(cut *), Bash(bundle outdated *), Bash(bundle update --conservative *), Bash(git add Gemfile.lock), Bash(git commit *), Bash(git diff *), Bash(curl *), Bash(bundle exec rake test), WebFetch
 ---
 
 # Bump Gem
@@ -20,7 +20,7 @@ For each gem name in `$ARGUMENTS`, perform these steps sequentially:
 
 1. Read OLD_VERSION from `Gemfile.lock` (a plain grep — no bundler invocation):
 
-       awk '/^    GEM_NAME \(/{gsub(/[() ]/,""); split($0,a,"("); print a[2]; exit}' Gemfile.lock
+       grep -F '    GEM_NAME (' Gemfile.lock | grep -m1 -oE '^    [^ ]+ \([^-)]+' | cut -d'(' -f2
 
 2. Determine CANDIDATE (what bundler *would* install), metadata only — no `.gem` fetch, no code executed:
 
