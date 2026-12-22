@@ -8,7 +8,7 @@ The plugin acts only in repositories of the orgs in the 84codes GitHub enterpris
 
 | Piece | When | What it does |
 | --- | --- | --- |
-| [session_rules.py](hooks/session_rules.py) | Session start, resume, `/clear`, compaction | Adds [the org rules](rules/org.md) to the context. Adds the rules for each language that the repository uses: Ruby (`Gemfile`), Crystal (`shard.yml`), Node (`package.json`). |
+| [session_rules.py](hooks/session_rules.py) | Every session start (startup, resume, `/clear`, compaction, fork) | Adds [the org rules](rules/org.md) to the context. Adds the rules for each language that the repository uses: Ruby (`Gemfile`), Crystal (`shard.yml`), Node (`package.json`). Logs the start source to `session-start.log` in the plugin data directory. |
 | [ready_check.py](hooks/ready_check.py) | After a Bash call | After a pull request goes ready (`gh pr ready`, or `gh pr create` without `--draft`), tells Claude to wait for the Copilot review and handle its findings. When the review marker does not list the head commit, it also tells Claude to run the `workflow:review` skill now. |
 | [pr_flow.py](hooks/pr_flow.py) | After a Bash call | After `gh pr create --draft` opens a pull request, tells Claude to run the `workflow:review` skill and then mark the pull request ready. |
 | [review skill](skills/review/SKILL.md) | `/workflow:review`, or when `pr_flow.py` starts it | Runs the tests and the linters. Starts 1 fresh agent that reviews the diff against `REVIEW.md` and `CLAUDE.md`. Fixes only Important findings with evidence, for at most 3 rounds. Then pushes and adds the head commit to the review marker with [mark_reviewed.py](skills/review/mark_reviewed.py). |
