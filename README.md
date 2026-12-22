@@ -32,6 +32,12 @@ If the plugin's commands don't show up in the `/` menu, run `/reload-plugins`.
 
 [cloud-environment](cloud-environment) has the setup script for the 84codes Claude Code cloud environment. The script installs mise with prebuilt Rubies, Crystal, LavinMQ, RabbitMQ and lint tools in the sandbox that runs Claude Code sessions on claude.ai.
 
+## Organization sync
+
+The claude.ai organization plugin sync reads only private repositories. So the [Mirror](.github/workflows/mirror.yml) workflow pushes `main` to the private [84codes/claude-plugins-mirror](https://github.com/84codes/claude-plugins-mirror) after each merge, and the Plugins page in the claude.ai admin settings syncs from that repository. Make every change here. The workflow overwrites `main` in the mirror.
+
+The workflow pushes with a deploy key that has write access to the mirror only. The private key is the `MIRROR_DEPLOY_KEY` secret in this repository.
+
 ## Developing plugins
 
 You can try the marketplace locally before pushing to the remote. Point
