@@ -17,7 +17,7 @@
       "name": "pr-template",
       "source": "./plugins/pr-template",
       "description": "Tells Claude to fix pull requests in 84codes enterprise repositories whose body does not follow the PR template, and adds PR description rules to the session context.",
-      "version": "0.6.1",
+      "version": "0.6.2",
       "category": "github",
       "keywords": ["github", "pull-request", "template", "hook"]
     },
@@ -25,7 +25,7 @@
       "name": "workflow",
       "source": "./plugins/workflow",
       "description": "The 84codes pull request workflow: org rules, a clean-context review before ready, and a check that warns when a pull request goes ready without it.",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "category": "github",
       "keywords": ["github", "pull-request", "review", "workflow", "hook"]
     }

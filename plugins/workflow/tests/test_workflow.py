@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -275,6 +276,26 @@ class TestSessionRules(RepoTest):
         self.assertEqual(session_rules.rules_for(str(self.repo(OUTSIDE))), "")
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(session_rules.rules_for(tmp), "")
+
+
+class TestSessionStart(RepoTest):
+    def test_every_start_logs_the_source(self):
+        config = json.loads((ROOT / "hooks" / "hooks.json").read_text())
+        self.assertNotIn("matcher", config["hooks"]["SessionStart"][0])
+        for remote, printed in ((ORG_REPO, True), (OUTSIDE, False)):
+            payload = {"cwd": str(self.repo(remote)), "source": "fork", "session_id": "s1"}
+            with self.subTest(remote=remote), tempfile.TemporaryDirectory() as data:
+                proc = subprocess.run(
+                    [sys.executable, str(ROOT / "hooks" / "session_rules.py")],
+                    input=json.dumps(payload),
+                    env={**os.environ, "CLAUDE_PLUGIN_DATA": data},
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                log = (Path(data) / "session-start.log").read_text()
+                self.assertEqual(bool(proc.stdout), printed)
+                self.assertRegex(log, r"^\S+ fork s1\n$")
 
 
 class TestMarkReviewed(RepoTest):
