@@ -463,19 +463,24 @@ class HookEvents(unittest.TestCase):
 
 
 class SessionStartRules(unittest.TestCase):
-    def test_rules_are_printed_at_start_and_after_compaction(self):
+    def test_every_start_prints_the_rules_and_logs_the_source(self):
         root = HERE.parent
         config = json.loads((root / "hooks" / "hooks.json").read_text())
         entry = config["hooks"]["SessionStart"][0]
-        self.assertEqual(
-            set(entry["matcher"].split("|")), {"startup", "resume", "clear", "compact"}
-        )
-        command = entry["hooks"][0]["command"]
-        env = {**os.environ, "CLAUDE_PLUGIN_ROOT": str(root)}
-        proc = subprocess.run(
-            ["sh", "-c", command], env=env, capture_output=True, text=True, check=True
-        )
+        self.assertNotIn("matcher", entry)
+        with tempfile.TemporaryDirectory() as data:
+            env = {**os.environ, "CLAUDE_PLUGIN_ROOT": str(root), "CLAUDE_PLUGIN_DATA": data}
+            proc = subprocess.run(
+                ["sh", "-c", entry["hooks"][0]["command"]],
+                input=json.dumps({"source": "fork", "session_id": "s1"}),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            log = (Path(data) / "session-start.log").read_text()
         self.assertEqual(proc.stdout, (root / "pr-descriptions.md").read_text())
+        self.assertRegex(log, r"^\S+ fork s1\n$")
 
 
 if __name__ == "__main__":
