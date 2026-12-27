@@ -1,6 +1,6 @@
 {
   "name": "gem",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Ruby gem helpers for Claude Code. Includes /gem:bump for changelog-rich dependency bumps.",
   "author": {
     "name": "84codes",
