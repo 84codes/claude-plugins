@@ -42,10 +42,10 @@ For each gem, the command will:
 5. Gather release notes and security advisories for the primary gem **and**
    every transitive bump. Release notes come from GitHub or GitLab releases, the
    changelog linked from rubygems.org, or the tagged source
-6. Commit with a summary of notable changes; transitive bumps appear in their
+6. Run the test command the repository documents, or `bundle exec rake test`
+7. Commit with a summary of notable changes; transitive bumps appear in their
    own section in the same commit, and a `Supply-chain checks:` block records
    the gate verdicts that backed the bump
-7. Run `bundle exec rake test` before moving on
 
 Both gates can be overridden per-gem by telling the agent explicitly in the
 same turn (e.g. "skip cool-off for foo"). Overrides are recorded in the commit
@@ -54,6 +54,6 @@ message so they remain visible in review.
 ## Requirements
 
 - Bundler-managed Ruby project
-- A `rake test` task (or edit the command to match your test runner)
+- A documented test command or a `rake test` task
 - Network access to rubygems.org, github.com, and the hosts of the gems' source
   and changelogs

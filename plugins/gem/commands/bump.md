@@ -68,12 +68,14 @@ For each gem name in `$ARGUMENTS`, perform these steps sequentially:
    - Include the advisory if **OLD_VERSION is within `vulnerable_version_range`** AND **NEW_VERSION is at or after `first_patched_version`** (i.e., the bump resolves it)
    - Capture: GHSA id (`ghsa_id`), severity (`severity`), summary (`summary`), and advisory URL (`html_url`)
    - If any advisory affects NEW_VERSION itself (still unpatched), include it under a separate "Known unpatched advisories" section and warn the user
-9. Stage and commit with the format below. A single commit covers the primary bump plus all
-   transitive bumps that came with it — they belong together because reverting the primary
-   bump would also revert them.
-10. Run `bundle exec rake test` to verify nothing is broken
-    - If tests fail, investigate and fix the issue before moving on
-    - If the fix requires reverting the bump, do so and inform the user
+9. Run the test command that the repository's instructions document, or `bundle exec rake test` if
+   there is none, to verify nothing is broken
+   - If tests fail, investigate and fix the issue before moving on. The fix must not change any
+     gem version, since the gates and release notes cover the versions from step 6
+   - If the bump has to be reverted, undo it and any fix made for it, inform the user and move to the next gem
+10. Stage only `Gemfile.lock` and any fix from step 9, and commit with the format below. A single
+    commit covers the primary bump, all transitive bumps that came with it and the fix — they
+    belong together because reverting the primary bump would also revert them.
 11. Move to the next gem
 
 ## Commit Message Format
