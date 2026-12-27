@@ -33,7 +33,8 @@ For each gem, the command will:
      flag malicious releases)
    - Tag-match: refuse versions with no matching upstream tag, or whose tag's
      commit date differs from the rubygems release date by more than ±24h.
-     Supports GitHub and GitLab, including annotated tags.
+     Accepts `vVERSION`, `VERSION` and `GEM_NAME-VERSION` tags on GitHub and
+     GitLab, including annotated tags.
 3. Run `bundle update --conservative <gem>` only after both gates pass
 4. Diff `Gemfile.lock` to find every gem whose version changed — the requested
    gem plus any transitive dependencies pulled along (e.g. bumping
