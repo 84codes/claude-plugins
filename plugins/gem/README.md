@@ -15,7 +15,7 @@ Ruby gem helpers for Claude Code.
 
 Bump one or more gem dependencies. Each gem is updated in its own commit with a
 changelog-rich message linking to rubygems.org, diffend.io, and the relevant
-GitHub releases.
+release notes.
 
 Inside a Bundler project:
 
@@ -39,8 +39,9 @@ For each gem, the command will:
 4. Diff `Gemfile.lock` to find every gem whose version changed — the requested
    gem plus any transitive dependencies pulled along (e.g. bumping
    `aws-sdk-marketplacemetering` may also bump `aws-sdk-core`)
-5. Fetch release notes and security advisories from rubygems.org and GitHub for
-   the primary gem **and** every transitive bump
+5. Gather release notes and security advisories for the primary gem **and**
+   every transitive bump. Release notes come from GitHub or GitLab releases, the
+   changelog linked from rubygems.org, or the tagged source
 6. Commit with a summary of notable changes; transitive bumps appear in their
    own section in the same commit, and a `Supply-chain checks:` block records
    the gate verdicts that backed the bump
@@ -54,4 +55,5 @@ message so they remain visible in review.
 
 - Bundler-managed Ruby project
 - A `rake test` task (or edit the command to match your test runner)
-- Network access to rubygems.org and github.com
+- Network access to rubygems.org, github.com, and the hosts of the gems' source
+  and changelogs
