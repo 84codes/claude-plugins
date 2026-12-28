@@ -14,13 +14,13 @@ The [default image](https://code.claude.com/docs/en/cloud-environments.md#instal
 | Services | PostgreSQL 16, Redis 7 and Docker (installed, not running) |
 | Tools | git, gh, jq, yq, ripgrep, tmux, vim and Chrome |
 
-The image has no Ruby 3.4 or 4.0, no Crystal and no message broker. Without this script, a session compiles each Ruby 3.4 or 4.0 from source before it can run tests.
+The image has no Ruby 3.4, 4.0 or 4.1, no Crystal and no message broker. Without this script, a session compiles each of these Rubies from source before it can run tests.
 
 ## What the script installs, and why
 
 | Install | Reason |
 | --- | --- |
-| [mise](https://mise.jdx.dev), with Ruby 3.4.13, 3.4.12 and 4.0.10 | Most of our Ruby repositories pin one of these versions. |
+| [mise](https://mise.jdx.dev), with Ruby 3.4.13, 3.4.12, 4.0.10 and 4.1.0 | Most of our Ruby repositories pin one of these versions. |
 | Crystal | The Crystal repositories need it for builds and specs. |
 | LavinMQ | Many repositories start LavinMQ in their tests. It installs from apt in a few seconds. |
 | RabbitMQ, from the apt repositories of the RabbitMQ team | The AMQP client libraries also test against RabbitMQ. Ubuntu 24.04 has only RabbitMQ 3.12, and the RabbitMQ team has the current release and the Erlang that it needs. |

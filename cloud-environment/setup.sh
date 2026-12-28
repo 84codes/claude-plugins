@@ -103,7 +103,7 @@ idiomatic_version_file_enable_tools = ["ruby"]
 trusted_config_paths = ["/"]
 
 [tools]
-ruby = ["3.4.13", "3.4.12", "4.0.10"]
+ruby = ["3.4.13", "3.4.12", "4.0.10", "4.1.0"]
 actionlint = "1.7.12"
 ast-grep = "0.51.4"
 fd = "10.5.2"
@@ -131,7 +131,7 @@ mise reshim
 mise cache clear
 
 printf 'at=info event=check_versions\n'
-for version in 3.4.13 3.4.12 4.0.10; do
+for version in 3.4.13 3.4.12 4.0.10 4.1.0; do
   mise exec "ruby@$version" -- ruby --version
 done
 crystal --version
