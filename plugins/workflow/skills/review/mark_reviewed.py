@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hooks"))
 
 import common  # noqa: E402
 
-NOTE = re.compile(r"\s*<!-- workflow-review: [^>]*-->")
+NOTE = re.compile(r"\s*^<!-- workflow-review: [0-9a-f]{40} [^>\n]*-->[ \t]*$", re.MULTILINE)
 
 
 def head_to_mark(cwd: str) -> str:
@@ -52,7 +52,11 @@ def note_in_pr(cwd: str, sha: str, description: str) -> str:
         number, _, body = found.partition("\n")
         body = f"{NOTE.sub('', body).rstrip()}\n\n<!-- workflow-review: {sha} {description} -->"
         patch = ["-X", "PATCH", f"{pulls}/{number}", "-f", f"body={body}", "--silent"]
-        common.run(["gh", "api", *patch], cwd)
+        try:
+            common.run(["gh", "api", *patch], cwd)
+        except common.GhError as err:
+            # The error repeats the command, and the body would hide the cause.
+            raise common.GhError(str(err).replace(body, "...")) from None
     except common.GhError as err:
         return (
             "NOT SET: the note in the PR body. A repository that requires the review blocks the "

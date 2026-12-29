@@ -138,9 +138,15 @@ def steps_text(repo: common.Repo, number: str, url: str, review: str | None, und
     steps = COPILOT_STEPS.format(url=url, slug="/".join(repo), number=number)
     if review is None:
         return steps
+    redo = (
+        f"`gh pr ready {url}` (in a cloud session, "
+        f"`gh api -X POST repos/{'/'.join(repo)}/pulls/{number}/ccr/ready_for_review`)"
+    )
     return (
         f"{review} Run the workflow:review skill on the PR's branch now. If it ends with an "
         f"Important finding that you cannot fix, run {undo} and tell the user. "
+        "A GitHub workflow in the repository can turn the PR back into a draft meanwhile. When the "
+        f"review has marked the head commit, check that, and mark it ready again: {redo}. "
         "Next time, open the PR as a draft and run the review before it goes ready.\n" + steps
     )
 

@@ -252,6 +252,11 @@ class TestReadyCheck(RepoTest):
             self.assertEqual(ready_check.main(), 0)
         return stdout.getvalue()
 
+    def test_unreviewed_pr_must_go_ready_again(self):
+        self.fake_gh()
+        texts = ready_check.evaluate(bash("gh pr ready 5", self.repo()))
+        self.assertIn("mark it ready again", texts[0])
+
     def test_text_reaches_claude_after_the_call(self):
         self.fake_gh()
         output = json.loads(self.run_main(bash("gh pr ready", self.repo())))["hookSpecificOutput"]
@@ -349,7 +354,8 @@ class TestMarkReviewed(RepoTest):
         return path
 
     def test_marks_the_pushed_head_and_writes_it_in_the_pr_body(self):
-        fake = self.fake_gh(pull="7\nText\n\n<!-- workflow-review: old 1 round(s) -->")
+        old = f"<!-- workflow-review: {'a' * 40} 1 round(s) -->"
+        fake = self.fake_gh(pull=f"7\nSee `<!-- workflow-review: x -->`.\n\n{old}")
         path = self.pushed_repo()
         sha = REAL_RUN(["git", "rev-parse", "HEAD"], str(path))
         message = mark_reviewed.mark(str(path), rounds=2, fixed=1)
@@ -360,7 +366,7 @@ class TestMarkReviewed(RepoTest):
         self.assertIn("head=84codes:main", lookup)
         self.assertIn("repos/84codes/machines/pulls/7", patch)
         note = f"<!-- workflow-review: {sha} 2 round(s), 1 Important finding(s) fixed -->"
-        self.assertIn(f"body=Text\n\n{note}", patch)
+        self.assertIn(f"body=See `<!-- workflow-review: x -->`.\n\n{note}", patch)
 
     def test_failed_note_keeps_the_marker_and_says_so(self):
         for gh in ({"error": "HTTP 403"}, {"pull": ""}):
