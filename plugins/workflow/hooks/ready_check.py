@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """PostToolUse hook: in an 84codes repo, tell Claude what to do after a PR goes ready.
 
-A PR goes ready with `gh pr ready`, or with `gh pr create` without --draft. When the review
+A PR goes ready with `gh pr ready`, or with `gh pr create` without --draft. Cloud sessions use
+`gh api` for both. When the review
 marker (see common.marker_path) does not list the PR's head commit, the hook tells Claude to
 run the workflow review now. In both cases it tells Claude to handle the Copilot review.
 The hook runs after the call because /steward does not start when a plugin has a PreToolUse
@@ -22,9 +23,9 @@ NO_PR = ("Could not resolve to a PullRequest", "no pull requests found")
 
 COPILOT_STEPS = """Copilot now reviews {url}. Handle its review before you say that the PR is \
 done:
-1. Read the reviews with `gh pr view {url} --json reviews`. Copilot can finish while you do \
-other work. If no Copilot review is on the head commit yet, wait for it, for example with \
-`gh event listen --resource {url} --event com.github.pull_request.review.submitted.v1 \
+1. Read the reviews with `gh api --paginate repos/{slug}/pulls/{number}/reviews`. Copilot can \
+finish while you do other work. If no Copilot review is on the head commit yet, wait for it, for \
+example with `gh event listen --resource {url} --event com.github.pull_request.review.submitted.v1 \
 --timeout 30m`. That command misses a review that arrives before it starts, so run it in the \
 background and then read the reviews again. The event also fires for other reviews, for \
 example your own reply on a thread, so check that the new review is from Copilot.
@@ -38,6 +39,9 @@ for it with `gh pr edit {url} --add-reviewer @copilot`. Handle that review the s
 when the latest Copilot review on the head commit has no open findings.
 A fix in this step does not need a new workflow review. If a /steward or /ship watch handles \
 this PR and includes Copilot, leave the review to the watch."""
+
+OPENED_READY = "{url} opened ready, not as a draft, so the workflow review did not run."
+UNMARKED = "{url} went ready, but the workflow review did not mark its head commit {sha}."
 
 
 def pr_selector(seg: list[str]) -> str | None:
@@ -66,6 +70,9 @@ def pr_info(repo: common.Repo, selector: str | None, directory: str) -> tuple[st
 
 def check(seg: list[str], directory: str, output: str) -> str | None:
     """Return the text for Claude after one simple command, or None."""
+    api_created, api_ready = common.api_created_pr(seg, output), common.api_ready_pr(seg)
+    if api_created or api_ready:
+        return check_api(api_created, api_ready, directory)
     ready, create = common.gh_pr(seg, "ready"), common.gh_pr(seg, "create")
     if not (ready or create):
         return None
@@ -83,7 +90,7 @@ def check(seg: list[str], directory: str, output: str) -> str | None:
             return None
         number = created[1]
         url = f"https://github.com/{slug}/pull/{number}"
-        review = f"{url} opened ready, not as a draft, so the workflow review did not run."
+        review = OPENED_READY.format(url=url)
     else:
         try:
             sha, number, url, draft = pr_info(repo, pr_selector(seg), directory)
@@ -96,17 +103,41 @@ def check(seg: list[str], directory: str, output: str) -> str | None:
             return None
         review = None
         if sha not in common.reviewed(directory):
-            review = (
-                f"{url} went ready, but the workflow review did not mark its head commit {sha[:7]}."
-            )
-    steps = COPILOT_STEPS.format(url=url, slug=slug, number=number)
-    undo = f"gh pr ready {url} --undo"
+            review = UNMARKED.format(url=url, sha=sha[:7])
+    return steps_text(repo, number, url, review, f"gh pr ready {url} --undo")
+
+
+def check_api(
+    created: tuple[common.Repo, str] | None,
+    ready: tuple[common.Repo, str] | None,
+    directory: str,
+) -> str | None:
+    """The same check for a PR that `gh api` opened or marked ready."""
+    repo, number = created or ready
+    if not common.in_scope(repo):
+        return None
+    sha, draft = common.api_pr_info(repo, number, directory)
+    if draft:
+        return None
+    slug = "/".join(repo)
+    url = f"https://github.com/{slug}/pull/{number}"
+    review = None
+    if created:
+        review = OPENED_READY.format(url=url)
+    elif sha not in common.reviewed(directory):
+        review = UNMARKED.format(url=url, sha=sha[:7])
+    undo = f"gh api -X POST repos/{slug}/pulls/{number}/ccr/convert_to_draft"
+    return steps_text(repo, number, url, review, undo)
+
+
+def steps_text(repo: common.Repo, number: str, url: str, review: str | None, undo: str) -> str:
+    steps = COPILOT_STEPS.format(url=url, slug="/".join(repo), number=number)
     if review is None:
         return steps
     return (
         f"{review} Run the workflow:review skill on the PR's branch now. If it ends with an "
         f"Important finding that you cannot fix, run `{undo}` and tell the user. "
-        "Next time, open the PR with --draft and run the review before `gh pr ready`.\n" + steps
+        "Next time, open the PR as a draft and run the review before it goes ready.\n" + steps
     )
 
 

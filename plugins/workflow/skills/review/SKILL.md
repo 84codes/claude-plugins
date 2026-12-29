@@ -62,9 +62,9 @@ Do this step only when all of these are true:
 Then:
 
 1. Run `git reset -q`. It removes the intent-to-add entries that `git add -N .` made, and keeps the file contents. Stage by path the files in round 1's `git status --short` and the files that the fixes made. Do not stage a stray file that the change did not make. Commit them. Push the branch.
-2. Run `python3 <this skill's base directory>/mark_reviewed.py --rounds <N> --fixed <number of fixed Important findings>`. The script adds the head commit to the review marker, a file in the repository's git directory. It makes no GitHub call. It refuses when the working tree has uncommitted changes, or when the head commit is not pushed.
+2. Run `python3 <this skill's base directory>/mark_reviewed.py --rounds <N> --fixed <number of fixed Important findings>`. The script adds the head commit to the review marker, a file in the repository's git directory. It also sets the commit status `workflow-review` on GitHub, which some repositories require before a merge. Run it before the pull request goes ready and before `/ship` starts, because `/ship` blocks other GitHub calls. If the output says `NOT SET`, fix the cause and run the script again. The script refuses when the working tree has uncommitted changes, or when the head commit is not pushed.
 
-A push before `gh pr ready` needs a new review, because the marker lists the old head commit. A push after the pull request is ready does not.
+A push before `gh pr ready` needs a new review, because the marker lists the old head commit. A push after the pull request is ready does not. In a repository that requires the commit status, a GitHub workflow copies the status to the new head commit.
 
 If an Important finding stays open, do not mark the commit. Tell the user the finding.
 

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Mark the pushed head commit of the current branch as reviewed in the local review marker."""
+"""Mark the pushed head commit of the current branch as reviewed.
+
+Adds it to the local review marker, and sets a commit status that a repository can require
+before a merge.
+"""
 
 from __future__ import annotations
 
@@ -24,11 +28,34 @@ def head_to_mark(cwd: str) -> str:
     return sha
 
 
+def set_status(cwd: str, sha: str, description: str) -> str:
+    """Set the commit status and return a line about the result. A failure is not fatal."""
+    repo = common.remote_repo(cwd)
+    if not common.in_scope(repo):
+        return "No commit status: the repository is outside the 84codes orgs"
+    path = f"repos/{'/'.join(repo)}/statuses/{sha}"
+    fields = {
+        "state": "success",
+        "context": common.STATUS_CONTEXT,
+        "description": description,
+    }
+    args = [arg for name, value in fields.items() for arg in ("-f", f"{name}={value}")]
+    try:
+        common.run(["gh", "api", "-X", "POST", path, *args, "--silent"], cwd)
+    except common.GhError as err:
+        return (
+            f"NOT SET: the commit status {common.STATUS_CONTEXT}. A repository that requires it "
+            f"blocks the merge. Run this script again when the cause is fixed: {err}"
+        )
+    return f"Set the commit status {common.STATUS_CONTEXT}"
+
+
 def mark(cwd: str, rounds: int, fixed: int) -> str:
     sha = head_to_mark(cwd)
     description = f"Workflow review: {rounds} round(s), {fixed} Important finding(s) fixed"
     path = common.mark(cwd, sha, description)
-    return f"Marked {sha[:7]} as reviewed in {path}: {description}"
+    status = set_status(cwd, sha, description)
+    return f"Marked {sha[:7]} as reviewed in {path}: {description}\n{status}"
 
 
 def main() -> int:
