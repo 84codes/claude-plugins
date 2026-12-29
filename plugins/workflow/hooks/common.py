@@ -11,8 +11,6 @@ PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 # The review marker is a file in the git directory, so the hooks can read it without a GitHub call.
 # /ship blocks GitHub calls other than its own while it watches a PR.
 MARKER_NAME = "claude-review"
-# The commit status that a repository can require before a merge.
-STATUS_CONTEXT = "workflow-review"
 # The active (not archived) orgs in the 84codes GitHub enterprise, in lower case.
 OWNERS = {"84codes", "84ops", "cloudamqp", "lavinmq"}
 

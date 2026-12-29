@@ -28,16 +28,16 @@ A push after the review moves the head commit, so the check asks for a new revie
 
 The review marker is the file `claude-review` in the repository's git directory, for example `.git/claude-review`. All git worktrees of the repository share it. It is local, so the checks can read it without a GitHub call.
 
-`mark_reviewed.py` also sets the commit status `workflow-review` on the head commit. Run the review before `/ship`, because `/ship` blocks other GitHub calls while it watches a pull request.
+`mark_reviewed.py` also writes the reviewed commit in a hidden comment in the pull request body, for example `<!-- workflow-review: <commit> 1 round(s), 0 Important finding(s) fixed -->`. Run the review before `/ship`, because `/ship` blocks other GitHub calls while it watches a pull request.
 
 ## Require the review before a merge
 
 The hooks only see shell commands in a Claude Code session, so a script that opens a pull request can pass them. To be sure, let GitHub block the merge:
 
-1. Add a workflow to the repository that sets the `workflow-review` status for the cases that the plugin does not handle. [84codes/84bot](https://github.com/84codes/84bot/blob/main/.github/workflows/workflow-review.yml) is the first repository to try it. The workflow accepts a pull request that has no commits from Claude. It copies the status to commits that are pushed after the pull request is ready. It turns an unreviewed pull request back into a draft.
-2. Make `workflow-review` a required status check for the default branch.
+1. Add a workflow to the repository that sets the commit status `workflow-review`. [84codes/84bot](https://github.com/84codes/84bot/blob/main/.github/workflows/workflow-review.yml) is the first repository to try it. The workflow sets the status when the pull request body names the head commit. Claude does not set the status itself, because cloud sessions refuse that call. The workflow also accepts a pull request that has no commits from Claude, copies the status to commits that are pushed after the pull request is ready, and turns an unreviewed pull request back into a draft.
+2. Make `workflow-review` a required status check for the default branch, with GitHub Actions as the source.
 
-The check stops a forgotten review. It does not stop a person or a session that sets the status on purpose.
+The check stops a forgotten review. It does not stop a person or a session that writes the comment on purpose.
 
 All checks run after the call and never block it. `/steward` does not start when a plugin has a PreToolUse hook on shell commands. The org settings enable the plugin for every session, so a warning is enough.
 

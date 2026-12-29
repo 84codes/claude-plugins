@@ -49,8 +49,8 @@ def bash(command, cwd, stdout=""):
 class FakeGh:
     """Answers gh calls; passes other commands to the real runner."""
 
-    def __init__(self, sha="abc1234def", error=None, draft=False):
-        self.sha, self.error, self.draft, self.calls = sha, error, draft, []
+    def __init__(self, sha="abc1234def", error=None, draft=False, pull=""):
+        self.sha, self.error, self.draft, self.pull, self.calls = sha, error, draft, pull, []
 
     def __call__(self, cmd, cwd=".", timeout=20):
         if cmd[0] != "gh":
@@ -59,7 +59,9 @@ class FakeGh:
         if self.error:
             raise common.GhError(self.error)
         if cmd[1] == "api":
-            return "" if "POST" in cmd else f"{self.sha} {'true' if self.draft else 'false'}"
+            if cmd[2:4] in (["-X", "GET"], ["-X", "PATCH"]):
+                return self.pull
+            return f"{self.sha} {'true' if self.draft else 'false'}"
         args = cmd[3 : cmd.index("--json")]
         positional = [a for i, a in enumerate(args) if a != "-R" and args[i - 1] != "-R"]
         if "-R" in args and not positional:
@@ -346,26 +348,28 @@ class TestMarkReviewed(RepoTest):
         git(path, "push", "-q", "-u", "pushto", "main")
         return path
 
-    def test_marks_the_pushed_head_and_sets_the_status(self):
-        fake = self.fake_gh()
+    def test_marks_the_pushed_head_and_writes_it_in_the_pr_body(self):
+        fake = self.fake_gh(pull="7\nText\n\n<!-- workflow-review: old 1 round(s) -->")
         path = self.pushed_repo()
         sha = REAL_RUN(["git", "rev-parse", "HEAD"], str(path))
         message = mark_reviewed.mark(str(path), rounds=2, fixed=1)
         self.assertIn(sha[:7], message)
         self.assertIn(sha, common.reviewed(str(path)))
         self.assertTrue((path / ".git" / "claude-review").is_file())
-        self.assertEqual(len(fake.calls), 1)
-        self.assertIn(f"repos/84codes/machines/statuses/{sha}", fake.calls[0])
-        self.assertIn("context=workflow-review", fake.calls[0])
-        self.assertIn("state=success", fake.calls[0])
+        lookup, patch = fake.calls
+        self.assertIn("head=84codes:main", lookup)
+        self.assertIn("repos/84codes/machines/pulls/7", patch)
+        note = f"<!-- workflow-review: {sha} 2 round(s), 1 Important finding(s) fixed -->"
+        self.assertIn(f"body=Text\n\n{note}", patch)
 
-    def test_failed_status_keeps_the_marker_and_says_so(self):
-        self.fake_gh(error="HTTP 403")
-        path = self.pushed_repo()
-        message = mark_reviewed.mark(str(path), 1, 0)
-        self.assertIn("NOT SET", message)
-        self.assertIn("HTTP 403", message)
-        self.assertEqual(len(common.reviewed(str(path))), 1)
+    def test_failed_note_keeps_the_marker_and_says_so(self):
+        for gh in ({"error": "HTTP 403"}, {"pull": ""}):
+            self.fake_gh(**gh)
+            path = self.pushed_repo()
+            message = mark_reviewed.mark(str(path), 1, 0)
+            self.assertIn("NOT SET", message)
+            self.assertIn(gh.get("error", "no open PR"), message)
+            self.assertEqual(len(common.reviewed(str(path))), 1)
 
     def test_worktrees_share_the_marker(self):
         self.fake_gh()
