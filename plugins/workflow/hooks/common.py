@@ -143,7 +143,14 @@ def gh_api_post(seg: list[str]) -> str | None:
     return path if is_post else None
 
 
-def api_created_pr(seg: list[str], output: str) -> tuple[Repo, str] | None:
+def api_repo(owner: str, name: str, directory: str) -> Repo | None:
+    """The repository in a `gh api` path. gh fills in {owner} and {repo} from the checkout."""
+    if (owner, name) == ("{owner}", "{repo}"):
+        return remote_repo(directory)
+    return owner.lower(), name.lower()
+
+
+def api_created_pr(seg: list[str], output: str, directory: str) -> tuple[Repo | None, str] | None:
     """The PR that a `gh api repos/O/R/pulls` call opened. The output must name it."""
     match = re.fullmatch(r"repos/([^/]+)/([^/]+)/pulls", gh_api_post(seg) or "")
     if not match:
@@ -155,16 +162,16 @@ def api_created_pr(seg: list[str], output: str) -> tuple[Repo, str] | None:
         return None
     if found:
         return found
-    return (match.group(1).lower(), match.group(2).lower()), number.group()
+    return api_repo(match.group(1), match.group(2), directory), number.group()
 
 
-def api_ready_pr(seg: list[str]) -> tuple[Repo, str] | None:
+def api_ready_pr(seg: list[str], directory: str) -> tuple[Repo | None, str] | None:
     """The PR that a cloud session marks ready. `gh pr ready` does not work there."""
     path = gh_api_post(seg) or ""
     match = re.fullmatch(r"repos/([^/]+)/([^/]+)/pulls/(\d+)/ccr/ready_for_review", path)
     if not match:
         return None
-    return (match.group(1).lower(), match.group(2).lower()), match.group(3)
+    return api_repo(match.group(1), match.group(2), directory), match.group(3)
 
 
 def api_pr_info(repo: Repo, number: str, directory: str) -> tuple[str, bool]:

@@ -37,7 +37,7 @@ def created_draft(payload: dict) -> tuple[common.Repo, str, str] | None:
         if common.gh_pr(seg, "create") and any(arg in DRAFT_FLAGS for arg in seg):
             found = common.pr_url(output)
         else:
-            created = common.api_created_pr(seg, output)
+            created = common.api_created_pr(seg, output, directory)
             if created and common.in_scope(created[0]):
                 _, draft = common.api_pr_info(*created, directory)
                 found = created if draft else None

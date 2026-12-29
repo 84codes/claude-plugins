@@ -70,7 +70,8 @@ def pr_info(repo: common.Repo, selector: str | None, directory: str) -> tuple[st
 
 def check(seg: list[str], directory: str, output: str) -> str | None:
     """Return the text for Claude after one simple command, or None."""
-    api_created, api_ready = common.api_created_pr(seg, output), common.api_ready_pr(seg)
+    api_created = common.api_created_pr(seg, output, directory)
+    api_ready = common.api_ready_pr(seg, directory)
     if api_created or api_ready:
         return check_api(api_created, api_ready, directory)
     ready, create = common.gh_pr(seg, "ready"), common.gh_pr(seg, "create")
@@ -104,12 +105,12 @@ def check(seg: list[str], directory: str, output: str) -> str | None:
         review = None
         if sha not in common.reviewed(directory):
             review = UNMARKED.format(url=url, sha=sha[:7])
-    return steps_text(repo, number, url, review, f"gh pr ready {url} --undo")
+    return steps_text(repo, number, url, review, f"`gh pr ready {url} --undo`")
 
 
 def check_api(
-    created: tuple[common.Repo, str] | None,
-    ready: tuple[common.Repo, str] | None,
+    created: tuple[common.Repo | None, str] | None,
+    ready: tuple[common.Repo | None, str] | None,
     directory: str,
 ) -> str | None:
     """The same check for a PR that `gh api` opened or marked ready."""
@@ -126,7 +127,10 @@ def check_api(
         review = OPENED_READY.format(url=url)
     elif sha not in common.reviewed(directory):
         review = UNMARKED.format(url=url, sha=sha[:7])
-    undo = f"gh api -X POST repos/{slug}/pulls/{number}/ccr/convert_to_draft"
+    undo = (
+        f"`gh pr ready {url} --undo` (in a cloud session, "
+        f"`gh api -X POST repos/{slug}/pulls/{number}/ccr/convert_to_draft`)"
+    )
     return steps_text(repo, number, url, review, undo)
 
 
@@ -136,7 +140,7 @@ def steps_text(repo: common.Repo, number: str, url: str, review: str | None, und
         return steps
     return (
         f"{review} Run the workflow:review skill on the PR's branch now. If it ends with an "
-        f"Important finding that you cannot fix, run `{undo}` and tell the user. "
+        f"Important finding that you cannot fix, run {undo} and tell the user. "
         "Next time, open the PR as a draft and run the review before it goes ready.\n" + steps
     )
 

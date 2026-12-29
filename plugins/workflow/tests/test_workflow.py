@@ -232,6 +232,8 @@ class TestReadyCheck(RepoTest):
         unmarked = ready_check.evaluate(bash(command, self.repo()))
         self.assertIn("abc1234", unmarked[0])
         self.assertIn("workflow:review", unmarked[0])
+        placeholders = "gh api -X POST 'repos/{owner}/{repo}/pulls/5/ccr/ready_for_review'"
+        self.assertEqual(ready_check.evaluate(bash(placeholders, self.repo())), unmarked)
 
     def test_api_calls_outside_the_orgs_say_nothing(self):
         fake = self.fake_gh()
