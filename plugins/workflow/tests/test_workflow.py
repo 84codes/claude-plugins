@@ -302,15 +302,24 @@ class TestPrFlow(RepoTest):
         self.fake_gh(draft=False)
         self.assertIsNone(pr_flow.created_draft(bash(API_CREATE, cwd, self.URL)))
 
-    def test_main_prints_the_steps(self):
-        payload = json.dumps(bash("gh pr create -d", self.repo(), self.URL))
+    def main_context(self, command):
+        payload = json.dumps(bash(command, self.repo(), self.URL))
         stdout = io.StringIO()
         with (
             unittest.mock.patch("sys.stdin", io.StringIO(payload)),
             unittest.mock.patch("sys.stdout", stdout),
         ):
-            pr_flow.main()
-        context = json.loads(stdout.getvalue())["hookSpecificOutput"]["additionalContext"]
+            self.assertEqual(pr_flow.main(), 0)
+        return json.loads(stdout.getvalue())["hookSpecificOutput"]["additionalContext"]
+
+    def test_failed_lookup_reaches_claude(self):
+        self.fake_gh(error="HTTP 502")
+        context = self.main_context(API_CREATE)
+        self.assertIn("HTTP 502", context)
+        self.assertIn("workflow:review", context)
+
+    def test_main_prints_the_steps(self):
+        context = self.main_context("gh pr create -d")
         self.assertIn("workflow:review", context)
         self.assertIn("gh pr ready 7 -R 84codes/machines", context)
 

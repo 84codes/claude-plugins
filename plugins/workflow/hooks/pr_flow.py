@@ -53,12 +53,15 @@ def main() -> int:
     try:
         found = created_draft(json.load(sys.stdin))
     except common.GhError as err:
-        print(f"The workflow draft check could not look up the PR: {err}", file=sys.stderr)
-        return 1
-    if not found:
-        return 0
-    repo, number, url = found
-    context = DRAFT_STEPS.format(url=url, number=number, slug="/".join(repo))
+        context = (
+            f"The workflow draft check could not look up the PR that you opened: {err}\n"
+            "If it is a draft, run the workflow:review skill on its branch before it goes ready."
+        )
+    else:
+        if not found:
+            return 0
+        repo, number, url = found
+        context = DRAFT_STEPS.format(url=url, number=number, slug="/".join(repo))
     output = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}
     print(json.dumps(output))
     return 0
