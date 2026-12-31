@@ -8,11 +8,15 @@ import subprocess
 from pathlib import Path
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
-# The review marker is a file in the git directory, so marking a commit needs no GitHub call.
+# The review marker is a file in the git directory, so the hooks can read it without a GitHub call.
 # /ship blocks GitHub calls other than its own while it watches a PR.
 MARKER_NAME = "claude-review"
 # The active (not archived) orgs in the 84codes GitHub enterprise, in lower case.
 OWNERS = {"84codes", "84ops", "cloudamqp", "lavinmq"}
+
+API_FIELD_FLAGS = ("-f", "-F", "--raw-field", "--field", "--input")
+API_VALUE_FLAGS = ("-H", "--header", "-q", "--jq", "-t", "--template", "-p", "--preview")
+API_VALUE_FLAGS += ("--hostname", "--cache")
 
 Repo = tuple[str, str]
 
@@ -108,6 +112,71 @@ def flag_value(args: list[str], names: tuple[str, ...]) -> str | None:
 
 def gh_pr(seg: list[str], sub: str) -> bool:
     return seg[:3] == ["gh", "pr", sub]
+
+
+def gh_api_post(seg: list[str]) -> str | None:
+    """The path of a `gh api` call that sends a POST, without the leading slash, or None."""
+    if seg[:2] != ["gh", "api"]:
+        return None
+    path, method, has_fields = None, None, False
+    args = iter(seg[2:])
+    for arg in args:
+        name, _, value = arg.partition("=")
+        if arg in ("-X", "--method"):
+            method = next(args, "")
+        elif name == "--method":
+            method = value
+        elif arg.startswith("-X"):
+            method = arg[2:]
+        elif name in API_FIELD_FLAGS or arg[:2] in ("-f", "-F"):
+            has_fields = True
+            if arg in API_FIELD_FLAGS:
+                next(args, None)
+        elif arg in API_VALUE_FLAGS:
+            next(args, None)
+        elif not arg.startswith("-") and path is None:
+            path = arg.removeprefix("/")
+    # gh sends a POST when the call has fields and no method.
+    is_post = method.upper() == "POST" if method else has_fields
+    return path if is_post else None
+
+
+def api_repo(owner: str, name: str, directory: str) -> Repo | None:
+    """The repository in a `gh api` path. gh fills in {owner} and {repo} from the checkout."""
+    if (owner, name) == ("{owner}", "{repo}"):
+        return remote_repo(directory)
+    return owner.lower(), name.lower()
+
+
+def api_created_pr(seg: list[str], output: str, directory: str) -> tuple[Repo | None, str] | None:
+    """The PR that a `gh api repos/O/R/pulls` call opened. The output must name it."""
+    match = re.fullmatch(r"repos/([^/]+)/([^/]+)/pulls", gh_api_post(seg) or "")
+    if not match:
+        return None
+    # With --jq, the output can be only the PR number.
+    number = re.search(r"^\d+$", output, re.MULTILINE)
+    found = pr_url(output)
+    if not found and not number:
+        return None
+    if found:
+        return found
+    return api_repo(match.group(1), match.group(2), directory), number.group()
+
+
+def api_ready_pr(seg: list[str], directory: str) -> tuple[Repo | None, str] | None:
+    """The PR that a cloud session marks ready. `gh pr ready` does not work there."""
+    path = gh_api_post(seg) or ""
+    match = re.fullmatch(r"repos/([^/]+)/([^/]+)/pulls/(\d+)/ccr/ready_for_review", path)
+    if not match:
+        return None
+    return api_repo(match.group(1), match.group(2), directory), match.group(3)
+
+
+def api_pr_info(repo: Repo, number: str, directory: str) -> tuple[str, bool]:
+    """Return (head commit, is draft) over REST, which also works in a cloud session."""
+    path = f"repos/{'/'.join(repo)}/pulls/{number}"
+    sha, draft = run(["gh", "api", path, "--jq", '"\\(.head.sha) \\(.draft)"'], directory).split()
+    return sha, draft == "true"
 
 
 def target_repo(seg: list[str], directory: str) -> Repo | None:

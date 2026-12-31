@@ -9,8 +9,8 @@ The plugin acts only in repositories of the orgs in the 84codes GitHub enterpris
 | Piece | When | What it does |
 | --- | --- | --- |
 | [session_rules.py](hooks/session_rules.py) | Session start, resume, `/clear`, compaction | Adds [the org rules](rules/org.md) to the context. Adds the rules for each language that the repository uses: Ruby (`Gemfile`), Crystal (`shard.yml`), Node (`package.json`). |
-| [ready_check.py](hooks/ready_check.py) | After a Bash call | After a pull request goes ready (`gh pr ready`, or `gh pr create` without `--draft`), tells Claude to wait for the Copilot review and handle its findings. When the review marker does not list the head commit, it also tells Claude to run the `workflow:review` skill now. |
-| [pr_flow.py](hooks/pr_flow.py) | After a Bash call | After `gh pr create --draft` opens a pull request, tells Claude to run the `workflow:review` skill and then mark the pull request ready. |
+| [ready_check.py](hooks/ready_check.py) | After a Bash call | After a pull request goes ready (`gh pr ready`, or `gh pr create` without `--draft`, or the same with `gh api`), tells Claude to wait for the Copilot review and handle its findings. When the review marker does not list the head commit, it also tells Claude to run the `workflow:review` skill now. |
+| [pr_flow.py](hooks/pr_flow.py) | After a Bash call | After `gh pr create --draft` or `gh api` opens a draft pull request, tells Claude to run the `workflow:review` skill and then mark the pull request ready. |
 | [review skill](skills/review/SKILL.md) | `/workflow:review`, or when `pr_flow.py` starts it | Runs the tests and the linters. Starts 1 fresh agent that reviews the diff against `REVIEW.md` and `CLAUDE.md`. Fixes only Important findings with evidence, for at most 3 rounds. Then pushes and adds the head commit to the review marker with [mark_reviewed.py](skills/review/mark_reviewed.py). |
 
 The PR template check is in the separate [pr-template](../pr-template) plugin. Enable both.
@@ -26,7 +26,18 @@ The PR template check is in the separate [pr-template](../pr-template) plugin. E
 
 A push after the review moves the head commit, so the check asks for a new review. The check sees only Claude Code sessions.
 
-The review marker is the file `claude-review` in the repository's git directory, for example `.git/claude-review`. All git worktrees of the repository share it. It is local, so marking a commit makes no GitHub call. `/ship` blocks other GitHub calls while it watches a pull request.
+The review marker is the file `claude-review` in the repository's git directory, for example `.git/claude-review`. All git worktrees of the repository share it. It is local, so the checks can read it without a GitHub call.
+
+`mark_reviewed.py` also writes the reviewed commit in a hidden comment in the pull request body, for example `<!-- workflow-review: <commit> 1 round(s), 0 Important finding(s) fixed -->`. Run the review before `/ship`, because `/ship` blocks other GitHub calls while it watches a pull request.
+
+## Require the review before a merge
+
+The hooks only see shell commands in a Claude Code session, so a script that opens a pull request can pass them. To be sure, let GitHub block the merge:
+
+1. Add a workflow to the repository that sets the commit status `workflow-review`. [84codes/84bot](https://github.com/84codes/84bot/blob/main/.github/workflows/workflow-review.yml) is the first repository to try it. The workflow sets the status when the pull request body names the head commit. Claude does not set the status itself, because cloud sessions refuse that call. The workflow also accepts a pull request that has no commits from Claude, copies the status to commits that are pushed after the pull request is ready, and turns an unreviewed pull request back into a draft.
+2. Make `workflow-review` a required status check for the default branch, with GitHub Actions as the source.
+
+The check stops a forgotten review. It does not stop a person or a session that writes the comment on purpose.
 
 All checks run after the call and never block it. `/steward` does not start when a plugin has a PreToolUse hook on shell commands. The org settings enable the plugin for every session, so a warning is enough.
 

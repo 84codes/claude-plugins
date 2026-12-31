@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
-"""Mark the pushed head commit of the current branch as reviewed in the local review marker."""
+"""Mark the pushed head commit of the current branch as reviewed.
+
+Adds it to the local review marker, and to the PR body, so that a repository can require the
+review before a merge.
+"""
 
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hooks"))
 
 import common  # noqa: E402
+
+NOTE = re.compile(r"\s*^<!-- workflow-review: [0-9a-f]{40} [^>\n]*-->[ \t]*$", re.MULTILINE)
 
 
 def head_to_mark(cwd: str) -> str:
@@ -24,11 +31,46 @@ def head_to_mark(cwd: str) -> str:
     return sha
 
 
+def note_in_pr(cwd: str, sha: str, description: str) -> str:
+    """Write the reviewed commit in the PR body, and return a line about the result.
+
+    A GitHub workflow in the repository can read it and set a commit status. Claude can't set the
+    status itself, because cloud sessions refuse that call. A failure is not fatal.
+    """
+    repo = common.remote_repo(cwd)
+    if not common.in_scope(repo):
+        return "No note in the PR body: the repository is outside the 84codes orgs"
+    pulls = f"repos/{'/'.join(repo)}/pulls"
+    try:
+        upstream = common.run(["git", "rev-parse", "--abbrev-ref", "@{upstream}"], cwd)
+        branch = upstream.split("/", 1)[1]
+        query = ["-f", "state=open", "-f", f"head={repo[0]}:{branch}"]
+        jq = '.[0] // empty | "\\(.number)\\n\\(.body // "")"'
+        found = common.run(["gh", "api", "-X", "GET", pulls, *query, "--jq", jq], cwd)
+        if not found:
+            raise common.GhError(f"no open PR for the branch {branch}")
+        number, _, body = found.partition("\n")
+        body = f"{NOTE.sub('', body).rstrip()}\n\n<!-- workflow-review: {sha} {description} -->"
+        patch = ["-X", "PATCH", f"{pulls}/{number}", "-f", f"body={body}", "--silent"]
+        try:
+            common.run(["gh", "api", *patch], cwd)
+        except common.GhError as err:
+            # The error repeats the command, and the body would hide the cause.
+            raise common.GhError(str(err).replace(body, "...")) from None
+    except common.GhError as err:
+        return (
+            "NOT SET: the note in the PR body. A repository that requires the review blocks the "
+            f"merge. Run this script again when the cause is fixed: {err}"
+        )
+    return f"Wrote the reviewed commit in the body of PR {number}"
+
+
 def mark(cwd: str, rounds: int, fixed: int) -> str:
     sha = head_to_mark(cwd)
-    description = f"Workflow review: {rounds} round(s), {fixed} Important finding(s) fixed"
+    description = f"{rounds} round(s), {fixed} Important finding(s) fixed"
     path = common.mark(cwd, sha, description)
-    return f"Marked {sha[:7]} as reviewed in {path}: {description}"
+    note = note_in_pr(cwd, sha, description)
+    return f"Marked {sha[:7]} as reviewed in {path}: {description}\n{note}"
 
 
 def main() -> int:
