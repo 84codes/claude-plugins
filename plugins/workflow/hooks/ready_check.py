@@ -21,24 +21,27 @@ VALUE_FLAGS = ("-R", "--repo")
 # gh pr view fails with these texts when the PR does not exist, so `gh pr ready` failed too.
 NO_PR = ("Could not resolve to a PullRequest", "no pull requests found")
 
-COPILOT_STEPS = """Copilot now reviews {url}. Handle its review before you say that the PR is \
+COPILOT_STEPS = """Copilot reviews {url} once. Handle that review before you say that the PR is \
 done:
-1. Read the reviews with `gh api --paginate repos/{slug}/pulls/{number}/reviews`. Copilot can \
-finish while you do other work. If no Copilot review is on the head commit yet, wait for it, for \
-example with `gh event listen --resource {url} --event com.github.pull_request.review.submitted.v1 \
+1. Read the reviews with `gh api --paginate repos/{slug}/pulls/{number}/reviews`. If Copilot has \
+reviewed any commit of this PR, go to step 2. Else wait for its review, for example with \
+`gh event listen --resource {url} --event com.github.pull_request.review.submitted.v1 \
 --timeout 30m`. That command misses a review that arrives before it starts, so run it in the \
-background and then read the reviews again. The event also fires for other reviews, for \
-example your own reply on a thread, so check that the new review is from Copilot.
-2. Read the line comments of that review with \
-`gh api --paginate repos/{slug}/pulls/{number}/comments`. They hold the findings. Fix a finding \
-when you can show the bug: a failing test, or a path from a real caller to the bad line. Else \
-decline it.
-3. Reply to each thread with the fix or with the reason that you declined it. Then resolve it.
-4. After a push, wait for Copilot to review the new head commit. If it does not start, ask \
-for it with `gh pr edit {url} --add-reviewer @copilot`. Handle that review the same way. Stop \
-when the latest Copilot review on the head commit has no open findings.
-A fix in this step does not need a new workflow review. If a /steward or /ship watch handles \
-this PR and includes Copilot, leave the review to the watch."""
+background and then read the reviews again. The event also fires for other reviews, so check that \
+the new review is from Copilot. A review that only says that Copilot hit an error does not \
+count. If no Copilot review comes in 30 minutes, tell the user and stop.
+2. Read the line comments with `gh api --paginate repos/{slug}/pulls/{number}/comments`. The \
+comments from Copilot hold the findings. Leave the threads that a person started, and skip the \
+ones that you already answered. Fix a finding when you can show the bug: a failing test, or a \
+path from a real caller to the bad line. Else decline it.
+3. Push the fixes together, in 1 push. Reply to each Copilot thread with the fix or with the \
+reason that you declined it. Then resolve it.
+4. Do not wait for another Copilot review after the push, and do not ask for one. Each one costs \
+money. If Copilot reviews the push anyway and its findings are there before you finish, handle \
+them the same way.
+A small fix in this step does not need a new workflow review. After a large one, a hook asks for \
+it. If a /steward or /ship watch handles this PR and includes Copilot, leave the review to the \
+watch."""
 
 OPENED_READY = "{url} opened ready, not as a draft, so the workflow review did not run."
 UNMARKED = "{url} went ready, but the workflow review did not mark its head commit {sha}."

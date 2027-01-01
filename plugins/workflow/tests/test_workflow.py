@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "skills" / "review"))
 import common  # noqa: E402
 import mark_reviewed  # noqa: E402
 import pr_flow  # noqa: E402
+import push_check  # noqa: E402
 import ready_check  # noqa: E402
 import session_rules  # noqa: E402
 
@@ -59,6 +60,12 @@ class FakeGh:
         if self.error:
             raise common.GhError(self.error)
         if cmd[1] == "api":
+            if "/compare/" in cmd[2]:
+                base, sha = cmd[2].split("/compare/")[1].split("...")
+                diff = REAL_RUN(["git", "diff", f"origin/{base}...{sha}"], cwd).split("\n")
+                patch = "\n".join(line for line in diff if line[:3] not in ("+++", "---"))
+                large = {"filename": "large.lock", "changes": 4000}
+                return json.dumps({"files": [{"filename": "a", "patch": patch}, large]})
             if cmd[2:4] in (["-X", "GET"], ["-X", "PATCH"]):
                 return self.pull
             return f"{self.sha} {'true' if self.draft else 'false'}"
@@ -86,8 +93,19 @@ class RepoTest(unittest.TestCase):
 
 class TestCommon(unittest.TestCase):
     def test_segments_track_cd_and_drop_env_prefix(self):
-        segs = common.segments("cd sub && FOO=1 gh pr ready; ls", "/base")
-        self.assertEqual(segs, [(["gh", "pr", "ready"], "/base/sub"), (["ls"], "/base/sub")])
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        sub = f"{tmp.name}/sub"
+        Path(sub).mkdir()
+        want = [(["gh", "pr", "ready"], sub), (["ls"], sub)]
+        # After the call, the directory in the payload is the one that `cd` went to.
+        for cwd in (tmp.name, sub):
+            self.assertEqual(common.segments("cd sub && FOO=1 gh pr ready; ls", cwd), want)
+
+    def test_segments_with_an_apostrophe_in_a_heredoc(self):
+        command = "cd /; git commit -F - <<'E'\nDon't wait\nE\ngit push; ls"
+        segs = common.segments(command, "/base")
+        self.assertIn((["git", "push"], "/"), segs)
 
     def test_in_scope_covers_the_enterprise_orgs_only(self):
         self.assertTrue(common.in_scope(("cloudamqp", "anything")))
@@ -126,6 +144,12 @@ class TestReadyCheck(RepoTest):
         self.assertIn("gh pr ready https://github.com/84codes/machines/pull/7 --undo", texts[0])
         self.assertIn("gh api --paginate repos/84codes/machines/pulls/7/comments", texts[0])
         self.assertNotIn("<", texts[0])
+
+    def test_copilot_reviews_a_pr_once(self):
+        [text] = ready_check.evaluate(bash("gh pr create --fill", self.repo(), self.URL))
+        self.assertIn("If Copilot has reviewed any commit of this PR, go to step 2", text)
+        self.assertIn("Do not wait for another Copilot review", text)
+        self.assertNotIn("add-reviewer", text)
 
     def test_failed_or_draft_create_says_nothing(self):
         cwd = self.repo()
@@ -276,7 +300,9 @@ class TestHookEvents(unittest.TestCase):
     def test_no_pre_tool_use_hook(self):
         # /steward does not start when a plugin has a PreToolUse hook on shell commands.
         config = json.loads((ROOT / "hooks" / "hooks.json").read_text())
-        self.assertEqual(set(config["hooks"]), {"PostToolUse", "SessionStart"})
+        self.assertEqual(
+            set(config["hooks"]), {"PostToolUse", "PostToolUseFailure", "SessionStart"}
+        )
 
 
 class TestPrFlow(RepoTest):
@@ -349,6 +375,146 @@ class TestSessionRules(RepoTest):
             self.assertEqual(session_rules.rules_for(tmp), "")
 
 
+class TestPushCheck(RepoTest):
+    def commit(self, path, name, lines):
+        (path / name).write_text("".join(f"{line}\n" for line in lines))
+        git(path, "add", name)
+        git(path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", name)
+        return self.head(path)
+
+    def head(self, path):
+        return REAL_RUN(["git", "rev-parse", "HEAD"], str(path))
+
+    def ready_pr(self, draft="false", remote=ORG_REPO):
+        """A checkout whose branch `fix` has a PR. The body names the first commit as reviewed."""
+        path = self.repo(remote)
+        bare = tempfile.TemporaryDirectory()
+        self.addCleanup(bare.cleanup)
+        git(bare.name, "init", "-q", "--bare")
+        # remote_repo reads the URL, and fetch and push go to the local copy.
+        git(path, "config", f"url.{bare.name}.insteadOf", remote)
+        common_url = unittest.mock.patch.object(
+            common, "remote_repo", lambda _: common.parse_slug(remote.split(":")[-1])
+        )
+        common_url.start()
+        self.addCleanup(common_url.stop)
+        self.commit(path, "base.txt", range(5))
+        git(path, "push", "-q", "-u", "origin", "main")
+        git(path, "checkout", "-q", "-b", "fix")
+        reviewed = self.commit(path, "a.txt", range(200))
+        git(path, "push", "-q", "-u", "origin", "fix")
+        note = f"<!-- workflow-review: {reviewed} 1 round(s), 0 Important finding(s) fixed -->"
+        fake = self.fake_gh(pull=f"7 {draft} main\nText\n\n{note}")
+        return path, reviewed, fake
+
+    def push(self, path, *flags):
+        git(path, "push", "-q", *flags)
+        return push_check.evaluate(bash("git add -A && git push", path))
+
+    def test_large_fix_after_ready_asks_for_a_review_of_the_fix(self):
+        path, reviewed, _ = self.ready_pr()
+        self.commit(path, "b.txt", range(26))
+        [text] = self.push(path)
+        self.assertIn("https://github.com/84codes/machines/pull/7", text)
+        self.assertIn("26 changed lines", text)
+        self.assertIn(f"`since {reviewed} origin/main`", text)
+
+    def test_small_fixes_add_up(self):
+        path, _, _ = self.ready_pr()
+        self.commit(path, "b.txt", range(20))
+        self.assertEqual(self.push(path), [])
+        self.commit(path, "c.txt", range(20))
+        self.assertIn("40 changed lines", self.push(path)[0])
+
+    def test_rebase_and_merge_of_the_base_do_not_count(self):
+        path, _, _ = self.ready_pr()
+        git(path, "checkout", "-q", "main")
+        self.commit(path, "main.txt", range(300))
+        git(path, "push", "-q", "origin", "main")
+        git(path, "checkout", "-q", "fix")
+        who = ("-c", "user.name=t", "-c", "user.email=t@t")
+        git(path, *who, "merge", "-q", "--no-edit", "main")
+        self.assertEqual(self.push(path), [])
+        git(path, "reset", "-q", "--hard", "HEAD^")
+        git(path, *who, "rebase", "-q", "main")
+        self.assertEqual(self.push(path, "--force"), [])
+
+    def test_push_and_ready_in_one_command_is_left_to_ready_check(self):
+        path, _, _ = self.ready_pr()
+        self.commit(path, "b.txt", range(150))
+        git(path, "push", "-q")
+        self.assertEqual(push_check.evaluate(bash("git push && gh pr ready 7", path)), [])
+
+    def test_rename_does_not_count(self):
+        path, _, _ = self.ready_pr()
+        git(path, "mv", "a.txt", "z.txt")
+        self.commit(path, "b.txt", range(3))
+        self.assertEqual(self.push(path), [])
+
+    def test_a_newer_local_mark_counts_when_the_note_is_old(self):
+        path, _, _ = self.ready_pr()
+        common.mark(str(path), self.commit(path, "b.txt", range(150)), "test")
+        self.assertEqual(self.push(path), [])
+        self.commit(path, "c.txt", range(10))
+        self.assertEqual(self.push(path), [])
+
+    def test_push_without_its_own_upstream_is_checked(self):
+        path, _, _ = self.ready_pr()
+        for number, upstream in enumerate(["--unset-upstream", "--set-upstream-to=origin/main"]):
+            self.commit(path, f"{number}.txt", range(150))
+            git(path, "branch", upstream)
+            self.assertEqual(len(self.push(path, "origin", "fix")), 1, upstream)
+
+    def test_clone_of_one_branch_is_checked(self):
+        path, _, _ = self.ready_pr()
+        git(path, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+        git(path, "update-ref", "-d", "refs/remotes/origin/fix")
+        self.commit(path, "b.txt", range(150))
+        self.assertEqual(len(self.push(path)), 1)
+
+    def test_draft_failed_push_and_outside_repo_say_nothing(self):
+        path, _, _ = self.ready_pr(draft="true")
+        self.commit(path, "b.txt", range(150))
+        self.assertEqual(self.push(path), [])
+        path, _, fake = self.ready_pr()
+        self.commit(path, "b.txt", range(150))
+        self.assertEqual(push_check.evaluate(bash("git push", path)), [])
+        self.assertEqual(fake.calls, [])
+        path, _, fake = self.ready_pr(remote="git@github.com:someone/other.git")
+        self.commit(path, "b.txt", range(150))
+        self.assertEqual(self.push(path), [])
+        self.assertEqual(fake.calls, [])
+
+    def test_push_directory(self):
+        for command, want in {
+            "git push": "/x",
+            "git -C sub push origin main": "/x/sub",
+            "git -c a=b push": "/x",
+            "timeout 60 git push": "/x",
+            "then git push)": "/x",
+            "git stash push": None,
+            "gh pr view": None,
+        }.items():
+            self.assertEqual(push_check.push_directory(command.split(), "/x"), want, command)
+
+    def test_failed_lookup_reaches_claude(self):
+        path, _, _ = self.ready_pr()
+        self.commit(path, "b.txt", range(150))
+        git(path, "push", "-q")
+        self.fake_gh(error="HTTP 502")
+        # A failed call has no tool_response.
+        payload = {**bash("git push && false", path), "hook_event_name": "PostToolUseFailure"}
+        del payload["tool_response"]
+        with (
+            unittest.mock.patch("sys.stdin", io.StringIO(json.dumps(payload))),
+            unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+        ):
+            self.assertEqual(push_check.main(), 0)
+        output = json.loads(out.getvalue())["hookSpecificOutput"]
+        self.assertEqual(output["hookEventName"], "PostToolUseFailure")
+        self.assertIn("HTTP 502", output["additionalContext"])
+
+
 class TestMarkReviewed(RepoTest):
     def pushed_repo(self):
         path = self.repo()
@@ -364,7 +530,7 @@ class TestMarkReviewed(RepoTest):
 
     def test_marks_the_pushed_head_and_writes_it_in_the_pr_body(self):
         old = f"<!-- workflow-review: {'a' * 40} 1 round(s) -->"
-        fake = self.fake_gh(pull=f"7\nSee `<!-- workflow-review: x -->`.\n\n{old}")
+        fake = self.fake_gh(pull=f"7 true main\nSee `<!-- workflow-review: x -->`.\n\n{old}")
         path = self.pushed_repo()
         sha = REAL_RUN(["git", "rev-parse", "HEAD"], str(path))
         message = mark_reviewed.mark(str(path), rounds=2, fixed=1)

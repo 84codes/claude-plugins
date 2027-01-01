@@ -1,5 +1,5 @@
 {
-  "description": "The 84codes workflow, in repositories of the 84codes GitHub enterprise orgs only. At session start, adds the org rules and the rules for the repository's languages. After a Bash call, tells Claude to run the workflow:review skill when a draft pull request opens, or when a pull request goes ready on a head commit that the review did not mark. After a pull request goes ready, tells Claude to wait for the Copilot review and handle its findings. It has no PreToolUse hook, so /steward can start.",
+  "description": "The 84codes workflow, in repositories of the 84codes GitHub enterprise orgs only. At session start, adds the org rules and the rules for the repository's languages. After a Bash call, tells Claude to run the workflow:review skill when a draft pull request opens, or when a pull request goes ready on a head commit that the review did not mark. After a pull request goes ready, tells Claude to handle 1 Copilot review. After a push to a ready pull request, asks for a new workflow review when more than 25 lines changed since the last one. It has no PreToolUse hook, so /steward can start.",
   "hooks": {
     "SessionStart": [
       {
@@ -28,6 +28,25 @@
             "if": "Bash(gh *)",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/ready_check.py\"",
             "timeout": 60
+          },
+          {
+            "type": "command",
+            "if": "Bash(git *)",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/push_check.py\"",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(git *)",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/push_check.py\"",
+            "timeout": 120
           }
         ]
       }
