@@ -102,6 +102,11 @@ class TestCommon(unittest.TestCase):
         for cwd in (tmp.name, sub):
             self.assertEqual(common.segments("cd sub && FOO=1 gh pr ready; ls", cwd), want)
 
+    def test_segments_with_an_apostrophe_in_a_heredoc(self):
+        command = "cd /; git commit -F - <<'E'\nDon't wait\nE\ngit push; ls"
+        segs = common.segments(command, "/base")
+        self.assertIn((["git", "push"], "/"), segs)
+
     def test_in_scope_covers_the_enterprise_orgs_only(self):
         self.assertTrue(common.in_scope(("cloudamqp", "anything")))
         self.assertFalse(common.in_scope(("someone", "machines")))

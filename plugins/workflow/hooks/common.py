@@ -93,7 +93,8 @@ def tokens(command: str) -> list[str]:
         lexer.commenters = ""
         return list(lexer)
     except ValueError:
-        return joined.replace("\n", " ; ").split()
+        # An apostrophe in a heredoc, such as a commit message, is not a shell quote.
+        return re.sub(r"[;&|\n]+", " ; ", joined).split()
 
 
 def segments(command: str, cwd: str) -> list[tuple[list[str], str]]:
