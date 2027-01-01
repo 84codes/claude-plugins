@@ -24,7 +24,7 @@
     {
       "name": "workflow",
       "source": "./plugins/workflow",
-      "description": "The 84codes pull request workflow: org rules, a clean-context review before ready, and a check that warns when a pull request goes ready without it.",
+      "description": "The 84codes pull request workflow: org rules, a local review with the built-in /code-review before ready, and checks that ask for the review when a pull request goes ready without it or gets large fixes later.",
       "version": "0.2.1",
       "category": "github",
       "keywords": ["github", "pull-request", "review", "workflow", "hook"]

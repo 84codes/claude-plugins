@@ -6,6 +6,7 @@ import re
 import shlex
 import subprocess
 from pathlib import Path
+from typing import NamedTuple
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 # The review marker is a file in the git directory, so the hooks can read it without a GitHub call.
@@ -18,7 +19,19 @@ API_FIELD_FLAGS = ("-f", "-F", "--raw-field", "--field", "--input")
 API_VALUE_FLAGS = ("-H", "--header", "-q", "--jq", "-t", "--template", "-p", "--preview")
 API_VALUE_FLAGS += ("--hostname", "--cache")
 
+# mark_reviewed.py writes this line in the PR body.
+REVIEW_NOTE = re.compile(
+    r"\s*^<!-- workflow-review: ([0-9a-f]{40}) [^>\n]*-->[ \t]*$", re.MULTILINE
+)
+
 Repo = tuple[str, str]
+
+
+class Pull(NamedTuple):
+    number: str
+    draft: bool
+    base: str
+    body: str
 
 
 class GhError(Exception):
@@ -90,8 +103,11 @@ def segments(command: str, cwd: str) -> list[tuple[list[str], str]]:
         if tok and set(tok) <= set(";&|\n"):
             while current and re.match(r"^[A-Za-z_]\w*=", current[0]):
                 current.pop(0)
-            if current[:1] == ["cd"] and len(current) > 1:
+            if len(current) > 1 and current[0].lstrip("(") == "cd":
                 directory = str(Path(directory) / Path(current[1]).expanduser())
+                if not Path(directory).is_dir():
+                    # A hook gets the directory that the shell ends in, so `cd sub` is done already.
+                    directory = cwd
             elif current:
                 out.append((current, directory))
             current = []
@@ -177,6 +193,43 @@ def api_pr_info(repo: Repo, number: str, directory: str) -> tuple[str, bool]:
     path = f"repos/{'/'.join(repo)}/pulls/{number}"
     sha, draft = run(["gh", "api", path, "--jq", '"\\(.head.sha) \\(.draft)"'], directory).split()
     return sha, draft == "true"
+
+
+def git_config(directory: str, key: str) -> str:
+    return run(["git", "config", "--default", "", "--get", key], directory)
+
+
+def pushed_branch(directory: str) -> tuple[str, str]:
+    """Return (branch, commit) of the current branch on the remote. Both are empty before a push.
+
+    It asks the remote, because a clone of 1 branch has no tracking refs for the other branches.
+    A branch made from origin/main can have main as its upstream, so its own name goes first.
+    """
+    head = run(["git", "rev-parse", "HEAD"], directory)
+    local = run(["git", "rev-parse", "--abbrev-ref", "HEAD"], directory)
+    remote = git_config(directory, f"branch.{local}.remote").strip(".") or "origin"
+    upstream = git_config(directory, f"branch.{local}.merge").removeprefix("refs/heads/")
+    refs = [f"refs/heads/{name}" for name in (local, upstream) if name]
+    found = run(["git", "ls-remote", remote, *refs], directory)
+    heads = {
+        ref.removeprefix("refs/heads/"): sha for sha, ref in map(str.split, found.splitlines())
+    }
+    names = [name for name in (local, upstream) if name in heads]
+    branch = next((name for name in names if heads[name] == head), names[0] if names else "")
+    return branch, heads.get(branch, "")
+
+
+def open_pr(repo: Repo, branch: str, directory: str) -> Pull | None:
+    """The open PR for a branch of the repository."""
+    query = ["-f", "state=open", "-f", f"head={repo[0]}:{branch}"]
+    jq = '.[0] // empty | "\\(.number) \\(.draft) \\(.base.ref)\\n\\(.body // "")"'
+    path = f"repos/{'/'.join(repo)}/pulls"
+    found = run(["gh", "api", "-X", "GET", path, *query, "--jq", jq], directory)
+    if not found:
+        return None
+    head, _, body = found.partition("\n")
+    number, draft, base = head.split()
+    return Pull(number, draft == "true", base, body)
 
 
 def target_repo(seg: list[str], directory: str) -> Repo | None:

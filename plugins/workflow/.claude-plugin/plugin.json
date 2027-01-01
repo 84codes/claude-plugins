@@ -1,7 +1,7 @@
 {
   "name": "workflow",
-  "version": "0.3.0",
-  "description": "The 84codes pull request workflow: org rules at session start, a clean-context review before a pull request goes ready, and a check that warns when a pull request goes ready without that review.",
+  "version": "0.4.0",
+  "description": "The 84codes pull request workflow: org rules at session start, a local review with the built-in /code-review before a pull request goes ready, and checks that ask for the review when a pull request goes ready without it or gets large fixes later.",
   "author": {
     "name": "84codes",
     "url": "https://github.com/84codes"
